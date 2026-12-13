@@ -35,8 +35,21 @@ DEBUFFS = {
                      "description": "Everyone's stuffed. All animals move slower."},
     "sticky_paws":  {"name": "Sticky Paws", "icon": "🍯",
                      "description": "No special abilities this round!"},
+    "butter_floor": {"name": "Butter Floor", "icon": "🧈",
+                     "description": "Slippery floor! You keep sliding after you stop."},
+    "topsy_turvy":  {"name": "Topsy Turvy", "icon": "🙃",
+                     "description": "Left is right and right is left!"},
+    "tiny_mouths":  {"name": "Tiny Mouths", "icon": "🤏",
+                     "description": "Everyone's mouths shrank. Snacks are harder to catch."},
+    "sleepy_pets":  {"name": "Sleepy Pets", "icon": "😴",
+                     "description": "Abilities take twice as long to recharge."},
 }
-FULL_BELLIES_SPEED = 0.75 
+FULL_BELLIES_SPEED = 0.5 
+TINY_MOUTHS_REACH = 0.6     
+CLUMSY_BAD_MULT = 2         
+GLASS_JAW_HEARTS = 2
+SLEEPY_COOLDOWN_MULT = 2
+BUTTER_GRIP = 3          
 
 def get_tier(round_number, total_rounds):
     """Tier name for this round. Anything out of range falls back to base."""

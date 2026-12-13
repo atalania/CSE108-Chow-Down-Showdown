@@ -13,7 +13,8 @@ import threading
 from datetime import datetime
 
 from models import ANIMALS, HAMSTER_COLORS
-from game.intensity import TIERS, DEBUFFS, FULL_BELLIES_SPEED, get_tier, roll_debuff
+from game.intensity import (TIERS, DEBUFFS, FULL_BELLIES_SPEED, TINY_MOUTHS_REACH,
+                            SLEEPY_COOLDOWN_MULT, BUTTER_GRIP, get_tier, roll_debuff)
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -66,7 +67,7 @@ BOOST_MULTIPLIER = 1.5
 # Frenzy: the second half of the final round. "Dinner's served!"
 FRENZY_AT = 0.5             # starts halfway through the last round
 FRENZY_POINT_MULT = 2       # good food is worth double
-FRENZY_SPEED_MULT = 1.55    # food falls faster
+FRENZY_SPEED_MULT = 1.5    # food falls faster
 FRENZY_SPAWN_MULT = 0.75    # slightly more food (shorter gap between spawns)
 
 # ---------- Abilities ----------
@@ -230,6 +231,7 @@ class Hamster:
         self.dash_speed = 0
         self.dash_remaining = 0
         self.dash_grace_until = 0      # the landing tick still counts as "in the dash" for catches
+        self.slide_vx = 0              # for buttery paws debuff
         self.slow_until = 0
         # Jumping
         self.height = 0                # how far above the floor (0 = standing on the floor)
@@ -254,6 +256,9 @@ class Hamster:
     def pouch_is_open(self, now):
         return now < self.pouch_open_until
 
+    def cooldown_for(self, base):
+        return base * SLEEPY_COOLDOWN_MULT if self.debuff == "sleepy_pets" else base
+    
     def is_slowed(self, now):
         return now < self.slow_until
 
@@ -316,9 +321,11 @@ class Hamster:
         return POUNCE_DISTANCE - (POUNCE_DISTANCE - POUNCE_MIN_DISTANCE) * chubbiness
 
     def catch_reach(self, now):
-        # Half the body, plus a quarter of the item, plus a bonus while pouncing.
         extra = POUNCE_CATCH_BONUS if self.is_dashing(now) else 0
-        return self.width / 2 + ITEM_SIZE / 4 + extra
+        reach = self.width / 2 + ITEM_SIZE / 4 + extra
+        if self.debuff == "tiny_mouths":
+            reach *= TINY_MOUTHS_REACH
+        return reach
 
     def update(self, dt, now):
         self._update_vertical(dt)
@@ -360,7 +367,12 @@ class Hamster:
             direction -= 1
         if self.moving_right:
             direction += 1
-        self.x += direction * self.speed(now) * dt
+        if self.debuff == "butter_floor":
+            target = direction * self.speed(now)
+            self.slide_vx += (target - self.slide_vx) * min(1, BUTTER_GRIP * dt)
+            self.x += self.slide_vx * dt
+        else:
+            self.x += direction * self.speed(now) * dt
         # Stay inside the kitchen
         half = self.width / 2
         self.x = max(half, min(WORLD_WIDTH - half, self.x))
@@ -451,7 +463,7 @@ class Hamster:
         return False
 
     def _use_pouch(self, now, room):
-        self.ability_ready_at = now + POUCH_COOLDOWN
+        self.ability_ready_at = now + self.cooldown_for(POUCH_COOLDOWN)
         self.pouch_open_until = now + POUCH_OPEN_SECONDS
         room.events.append({
             "type": "pouch_open", "id": self.user_id, "x": round(self.x, 1),
@@ -459,7 +471,7 @@ class Hamster:
         return True
 
     def _use_pounce(self, now, room):
-        self.ability_ready_at = now + POUNCE_COOLDOWN
+        self.ability_ready_at = now + self.cooldown_for(POUNCE_COOLDOWN)
         distance = self.pounce_distance()
         self.dash_until = now + POUNCE_DURATION
         self.dash_dir = self.facing if self.facing in (-1, 1) else 1
@@ -472,7 +484,7 @@ class Hamster:
         return True
 
     def _use_bark(self, now, room):
-        self.ability_ready_at = now + BARK_COOLDOWN
+        self.ability_ready_at = now + self.cooldown_for(BARK_COOLDOWN)
         self.move_lock_until = now + BARK_LOCK
         # One opponent is a long way off in an 800-wide kitchen, so duels bark a bit wider.
         radius = BARK_RADIUS_DUEL if len(room.players) <= 2 else BARK_RADIUS
@@ -549,7 +561,7 @@ class Hamster:
             "ability_name": ability["name"] if ability else "",
             "ability_icon": ability["icon"] if ability else "",
             "cooldown_left": round(cooldown_left, 2),
-            "cooldown_total": ability["cooldown"] if ability else 0,
+            "cooldown_total": self.cooldown_for(ability["cooldown"]) if ability else 0,
         }
 
 
@@ -1087,7 +1099,7 @@ class Room:
         for h in self.players.values():
             h.debuff = self.debuff
         if self.tier != "base":
-            self.events.append({"type": "intensity", "tier": self.tier, "debuff": self.debuff})
+            self.events.append({"type": "intensity", "tier": self.tier, "debuff": self.debuff, "info": DEBUFFS[self.debuff] if self.debuff else None})
 
     def _clear_round_intensity(self):
         self.tier = "base"

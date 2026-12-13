@@ -26,6 +26,7 @@ const itemEls = {};      // item id -> element
 // ---------- Connecting ----------
 let reconnecting = false;
 let gameStatus = null;
+let currentDebuff = null;
 
 socket.on("connect", () => {
     socket.emit("join_game", { code: ROOM_CODE });
@@ -60,6 +61,7 @@ socket.on("game_error", (data) => {
 
 // ---------- Drawing ----------
 socket.on("state", (state) => {
+    currentDebuff = state.debuff ? state.debuff.id : null;
     gameStatus = state.status;
     if (reconnecting && socket.connected) reconnecting = false;
     drawHamsters(state.hamsters);
@@ -215,6 +217,7 @@ function drawHud(state) {
     document.getElementById("round-text").textContent =
         "Round " + state.round + " / " + state.total_rounds +
         (state.frenzy ? "  ·  2×" : "");
+        (state.debuff ? "  ·  " + state.debuff.icon + " " + state.debuff.name : "");
     document.getElementById("timer-text").textContent =
         state.status === "playing" ? "⏱ " + Math.ceil(state.time_left) : "";
 
@@ -471,6 +474,12 @@ function handleEvents(events, hamsters) {
             playSound("frenzy");
             shake();
 
+        //Added for debuffs    
+        } else if (e.type === "intensity") {
+            if (e.info) {
+                showBanner(e.info.icon + " " + e.info.name + "! " + e.info.description, "debuff", 3200);
+                playSound("slowed");
+            } 
         } else if (e.type === "chicken_dropped") {
             playSound("whistle");
 
@@ -872,10 +881,11 @@ function predictSelf(now) {
     const lead = Math.min(MAX_REPLAY, Math.max(sinceArrival + oneWay, oldestMove));
 
     let x = snap.x;
-    if (canSteer()) {
+    if (canSteer() && currentDebuff !== "butter_floor") {
         let dir = 0;
         if (keys.left) dir -= 1;
         if (keys.right) dir += 1;
+        if (currentDebuff === "topsy_turvy") dir = -dir;
         x += dir * snap.speed * lead;
         const half = snap.width / 2;
         if (x < half) x = half;

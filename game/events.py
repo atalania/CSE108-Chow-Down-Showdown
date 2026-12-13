@@ -314,9 +314,14 @@ def on_input(data):
         if room is None:
             return
         hamster = room.players.get(current_user.id)
+        #Changed for debuffs
         if hamster and hamster.connected:
-            hamster.moving_left = bool(data.get("left"))
-            hamster.moving_right = bool(data.get("right"))
+            left = bool(data.get("left"))
+            right = bool(data.get("right"))
+            if hamster.debuff == "topsy_turvy":
+                left, right = right, left
+            hamster.moving_left = left
+            hamster.moving_right = right
             _remember_seq(hamster, _input_seq(data))
 
 
