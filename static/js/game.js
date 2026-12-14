@@ -59,6 +59,9 @@ socket.on("game_joined", () => {
     sentInputs = [];
     selfSnap = null;
     shownSelf = null;
+    releaseX = null;
+    releaseDir = 0;
+    releasedAt = 0;
     reconnecting = false;
     showReconnect(false);
     sendInput();
@@ -1335,6 +1338,9 @@ let sentInputs = [];        // {seq, t, jump} the server hasn't confirmed yet
 let rtt = 30;
 let selfSnap = null;        // last server copy of my animal
 let shownSelf = null;       // what's on screen after a quiet correction
+let releaseX = null;        // where a stop should ease to, until the server arrives there
+let releaseDir = 0;
+let releasedAt = 0;
 const motion = {};          // user id -> recent positions, for gliding
 const shownOthers = {};     // user id -> smoothed draw position for everyone else
 
@@ -1362,6 +1368,7 @@ function rememberMotion(h, t) {
         dashing: Boolean(h.dashing),
         locked: Boolean(h.locked),
         tArrival: t,
+        prevX: selfSnap ? selfSnap.x : null,
     };
 }
 
@@ -1417,10 +1424,36 @@ function predictSelf(now) {
         if (keys.left) dir -= 1;
         if (keys.right) dir += 1;
         if (currentDebuff === "topsy_turvy") dir = -dir;
-        x += dir * snap.speed * lead;
-        const half = snap.width / 2;
-        if (x < half) x = half;
-        if (x > WORLD_WIDTH - half) x = WORLD_WIDTH - half;
+        if (dir !== 0) {
+            x += dir * snap.speed * lead;
+            const half = snap.width / 2;
+            if (x < half) x = half;
+            if (x > WORLD_WIDTH - half) x = WORLD_WIDTH - half;
+            // Remember this spot. Releasing the key used to aim at snap.x,
+            // which is still a step behind, so the pet yanked backward.
+            releaseX = x;
+            releaseDir = dir;
+            releasedAt = 0;
+        } else if (releaseX != null) {
+            if (!releasedAt) releasedAt = now;
+            const age = now - releasedAt;
+            const arrived = releaseDir > 0 ? snap.x >= releaseX - 3 : snap.x <= releaseX + 3;
+            // A snapshot can move past this spot while the server still thinks
+            // the key is held. Wait until that step actually stops.
+            const step = snap.prevX == null ? 0 : snap.x - snap.prevX;
+            const stillMoving = releaseDir > 0 ? step > 1.2 : step < -1.2;
+            if ((arrived && !stillMoving) || age > 160 || Math.abs(snap.x - releaseX) > 50) {
+                releaseX = null;
+                releaseDir = 0;
+                releasedAt = 0;
+            } else {
+                x = releaseX;
+            }
+        }
+    } else {
+        releaseX = null;
+        releaseDir = 0;
+        releasedAt = 0;
     }
 
     let height = snap.height;
@@ -1461,9 +1494,11 @@ function coastHeight(height, vy, t) {
 // Glide toward the predicted spot. Snapping onto it made every bot shove and
 // every server tick look like a teleport, which is awful on a fast connection.
 // A round reset is the one case that should still jump.
-function glide(current, target, dt, rate) {
+function glide(current, target, dt, rate, slack) {
     const delta = target - current;
-    if (Math.abs(delta) < 0.4) return target;
+    // 0.4 is invisible on a snack. On your own pet that last snap reads as a hitch
+    // at the end of a stop, so callers can ask for a smaller one.
+    if (Math.abs(delta) < (slack == null ? 0.4 : slack)) return target;
     return current + delta * (1 - Math.exp(-rate * dt));
 }
 
@@ -1479,7 +1514,7 @@ function presentSelf(pred, dt) {
     } else {
         // Soft enough that walking into a bot nudges you, tight enough that a
         // laggy keypress still shows up within a couple of frames.
-        shownSelf.x = glide(shownSelf.x, pred.x, dt, 14);
+        shownSelf.x = glide(shownSelf.x, pred.x, dt, 14, 0.05);
         shownSelf.height = glide(shownSelf.height, pred.height, dt, 28);
     }
     if (shownSelf.height < 0) shownSelf.height = 0;
@@ -1743,13 +1778,14 @@ abilityBtn.addEventListener("pointerdown", (e) => {
 function fitWorld() {
     const frame = document.getElementById("game-frame");
     const scale = frame.clientWidth / WORLD_WIDTH;
-    // zoom changes the layout size, so phones rasterize the 800x500 kitchen at
-    // the size it actually appears. transform:scale left a full-size bitmap
-    // and only shrunk it afterwards.
-    if ("zoom" in world.style) {
+    // Phones zoom so the kitchen is rasterized at the size it appears.
+    // A computer scales with transform, so each step stays on the GPU.
+    if (TOUCH_UI && "zoom" in world.style) {
         world.style.zoom = String(scale);
         world.style.transform = "";
     } else {
+        world.style.zoom = "1";
+        world.style.transformOrigin = "top left";
         world.style.transform = "scale(" + scale + ")";
     }
     frame.style.height = (WORLD_HEIGHT * scale) + "px";
