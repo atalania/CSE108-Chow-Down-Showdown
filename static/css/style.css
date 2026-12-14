@@ -194,7 +194,7 @@ small {
     font-weight: normal;
 }
 
-.checkbox-setting + small {
+#host-settings > small {
     display: block;
     margin-top: 12px;
 }
