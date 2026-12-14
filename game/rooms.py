@@ -23,7 +23,7 @@ FLOOR_Y = 440              # items that reach this height land in a hamster's mo
 ITEM_SIZE = 40
 
 TICK_RATE = 20             # game updates per second
-ROUND_SECONDS = 15
+ROUND_SECONDS = 10
 FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to load
 COUNTDOWN_SECONDS = 3
 BREAK_SECONDS = 3          # pause between rounds to show the scores
@@ -193,22 +193,22 @@ SETTING_LIMITS = {
     "break_seconds": (0, 30, "The break must be 0-30 seconds."),
     "faint_seconds": (1, 15, "Faint time must be 1-15 seconds."),
     "bots": (0, MAX_BOTS, "Bots must be 0-3."),
-    "showcase_seconds": (30, 120, "Bonus round length must be 30-120 seconds."),
+    "showcase_seconds": (25, 120, "Bonus round length must be 25-120 seconds."),
 }
 
 DEFAULT_SETTINGS = {
-    "rounds": 3,
+    "rounds": 5,
     "max_players": 4,
     "round_seconds": ROUND_SECONDS,
     "countdown_seconds": COUNTDOWN_SECONDS,
     "break_seconds": BREAK_SECONDS,
     "faint_seconds": FAINT_SECONDS,
-    "bots": 0,
+    "bots": 1,
     "bot_difficulty": "normal",
     # A bonus round after the last one where every debuff takes a turn (game/intensity.py).
     # showcase_seconds is how long that round lasts. Breaks between debuffs are
     # worked out from the length in intensity.py.
-    "showcase_round": False,
+    "showcase_round": True,
     "showcase_seconds": SHOWCASE_SECONDS,
 }
 
@@ -701,6 +701,9 @@ class Room:
         self.debuff = None
         self.used_debuffs = set()
         self.showcase_index = None
+        # Defaults include a practice bot. Spawn it now so the lobby is ready
+        # before the host touches a setting.
+        self._sync_bots()
 
     # ---------- Lobby ----------
     def human_count(self):

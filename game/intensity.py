@@ -80,7 +80,7 @@ def roll_debuff(tier_name, used=()):
 # one at a time, each with its own banner, and a clear break between turns so
 # they don't slam into each other. Food falls like a "hard" round so there's
 # plenty to catch while it plays.
-SHOWCASE_SECONDS = 48
+SHOWCASE_SECONDS = 25
 # Shortest breather between debuffs. A longer round opens this up (length / 20)
 # so a long bonus round still has space between turns.
 SHOWCASE_GAP_SECONDS = 2.5

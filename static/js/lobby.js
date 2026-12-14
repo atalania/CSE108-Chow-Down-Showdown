@@ -127,7 +127,7 @@ socket.on("room_update", (room) => {
         room.settings.faint_seconds + "s faint · " +
         botText +
         (room.settings.showcase_round
-            ? " · + " + (room.settings.showcase_seconds || 48) + "s debuff showcase"
+            ? " · + " + (room.settings.showcase_seconds || 25) + "s debuff showcase"
             : "");
 
     const amHost = room.host_id === MY_USER_ID;
@@ -326,7 +326,7 @@ function setIfIdle(id, value) {
 
 function fillTimeSettings(settings) {
     fillingTimeSettings = true;
-    setIfIdle("rounds", settings.rounds ?? 3);
+    setIfIdle("rounds", settings.rounds ?? 5);
     setIfIdle("max-players", settings.max_players ?? 4);
     setIfIdle("round-seconds", settings.round_seconds);
     setIfIdle("countdown-seconds", settings.countdown_seconds);
@@ -336,7 +336,7 @@ function fillTimeSettings(settings) {
     setIfIdle("bot-difficulty", settings.bot_difficulty || "normal");
     const showcase = document.getElementById("showcase-round");
     if (document.activeElement !== showcase) showcase.checked = Boolean(settings.showcase_round);
-    setIfIdle("showcase-seconds", settings.showcase_seconds ?? 48);
+    setIfIdle("showcase-seconds", settings.showcase_seconds ?? 25);
     syncShowcaseField();
     fillingTimeSettings = false;
 }
@@ -359,16 +359,16 @@ function sendTimeSettings() {
     if (fillingTimeSettings || !currentSettings) return;
     syncShowcaseField();
     socket.emit("update_settings", {
-        rounds: readClamped("rounds", 1, 5, 3),
+        rounds: readClamped("rounds", 1, 5, 5),
         max_players: readClamped("max-players", 2, 4, 4),
-        round_seconds: readClamped("round-seconds", 10, 120, 15),
+        round_seconds: readClamped("round-seconds", 10, 120, 10),
         countdown_seconds: readClamped("countdown-seconds", 1, 20, 3),
         break_seconds: readClamped("break-seconds", 0, 30, 3),
         faint_seconds: readClamped("faint-seconds", 1, 15, 3),
-        bots: readClamped("bots", 0, 3, 0),
+        bots: readClamped("bots", 0, 3, 1),
         bot_difficulty: document.getElementById("bot-difficulty").value,
         showcase_round: document.getElementById("showcase-round").checked,
-        showcase_seconds: readClamped("showcase-seconds", 30, 120, 48),
+        showcase_seconds: readClamped("showcase-seconds", 25, 120, 25),
     });
 }
 

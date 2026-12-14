@@ -10,7 +10,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 
 - Move **left and right** with the arrow keys or A and D. **Space** jumps. **X** uses your ability. Phones get on-screen left, jump, ability, and right buttons.
 - **Jump** to hop over the other animals or snatch food out of the air. You can only jump from the floor, and not while fainted, pouncing, or locked after an ability. Landing on someone bounces you back up and slides you off their back. After 3 bounces in a row you just land. Animals that are jumping or pouncing pass through everyone else. Bots jump too when someone is in the way: easy ones often miss the chance, normal ones usually take it, and hard ones always do.
-- Each **round lasts 30 seconds**. A match is 3 rounds by default. The host can change rounds (1–5), max players (2–4), round length, countdown, the break between rounds, and how long a faint lasts.
+- Each **round lasts 10 seconds**. A match is 5 rounds by default, plus a 25-second debuff showcase. The host can change rounds (1–5), max players (2–4), round length, countdown, the break between rounds, and how long a faint lasts.
 - **Good food** gives points: a seed is 1, cheese or a carrot is 3, and the rare golden seed is 10.
 - **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and you faint for a few seconds and drop some points.
 - Every catch makes you **chubbier**. A chubbier pet catches more but moves slower. Everyone goes back to normal size each round.
@@ -236,7 +236,7 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `join_room` | "Join" clicked | `code` |
 | `leave_room` | "Leave" clicked | nothing |
 | `select_character` | A player picks or locks in an animal | `animal` (`hamster`, `cat`, or `dog`), `color` (`brown`, `golden`, `white`, `gray`, `black`, or `ginger`), `confirm` (`true` locks the pair, `false` is still choosing) |
-| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`), `showcase_round` (`true` adds a bonus round at the end where every debuff takes a turn, with a short break between them), `showcase_seconds` (30–120, how long that bonus round lasts; default 48) |
+| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`), `showcase_round` (`true` adds a bonus round at the end where every debuff takes a turn, with a short break between them), `showcase_seconds` (25–120, how long that bonus round lasts; default 25) |
 | `start_game` | Host clicks "Start" | nothing |
 
 **The server sends back:**
@@ -247,7 +247,7 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `lobby_error` | Something went wrong | `message` (e.g., "Room is full", "That brown cat is already taken", "Everyone needs to confirm an animal and a color first."). Show it on the page |
 | `game_starting` | The host started the game | `code`. Send everyone to `/game/<code>` |
 
-Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_color` (same as `color`), `confirmed`, and `is_bot`. `settings` is the full set from the table above, including `bot_difficulty`. Defaults are 3 rounds, 4 players, 30-second rounds, a 3-second countdown, a 5-second break, a 3-second faint, and 0 bots on normal. The debuff showcase round is off; when it's on, it defaults to 48 seconds, and each debuff is followed by a short clear break.
+Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_color` (same as `color`), `confirmed`, and `is_bot`. `settings` is the full set from the table above, including `bot_difficulty`. Defaults are 5 rounds, 4 players, 10-second rounds, a 3-second countdown, a 3-second break, a 3-second faint, and 1 bot on normal. The debuff showcase round is on and lasts 25 seconds, and each debuff is followed by a short clear break.
 
 Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it. The Start button stays disabled until every human has confirmed. Bots are always confirmed, and a bot never becomes the host. The first countdown of a match stays at least 5 seconds so the game page has time to load, even if the host picked a shorter countdown. Humans plus bots can't be more than `max_players`. A joining human can take a bot's spot.
 
