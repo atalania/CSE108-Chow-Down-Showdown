@@ -362,7 +362,7 @@ function drawHud(state) {
         if (key !== countdownKey) {
             countdownKey = key;
             const title = state.showcase
-                ? "Bonus round<br><small>Every debuff takes a turn!</small>"
+                ? "Bonus round<br><small>Debuffs take turns, with a break between them.</small>"
                 : "Round " + state.round;
             showOverlay(title + "<br><big>" + secondsLeft + "</big>");
             if (secondsLeft !== lastCountdownNumber && secondsLeft <= 3 && secondsLeft > 0) {
@@ -727,8 +727,8 @@ function handleEvents(events, hamsters) {
         //Added for debuffs    
         } else if (e.type === "intensity") {
             if (e.info) {
-                // In the showcase round each debuff gets a short turn, so its banner
-                // stays up for the whole turn and says which one of the six it is.
+                // In the showcase round the banner stays up for this debuff's turn
+                // (not the break after it) and says which one of the six it is.
                 const showcase = e.tier === "showcase";
                 const count = showcase ? "  (" + e.step + "/" + e.steps + ")" : "";
                 const ms = showcase ? Math.max(1500, e.seconds * 1000 - 150) : 3200;

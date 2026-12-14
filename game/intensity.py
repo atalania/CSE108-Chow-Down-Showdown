@@ -75,10 +75,18 @@ def roll_debuff(tier_name, used=()):
 
 # ---------- Debuff showcase (an optional bonus round at the very end) ----------
 # The host can tick "Debuff showcase round" in the lobby. That adds one extra
-# round after the normal ones, always SHOWCASE_SECONDS long, where every debuff
-# takes a turn in this order, one at a time, each with its own banner.
-# Food falls like a "hard" round so there's plenty to catch while it plays.
-SHOWCASE_SECONDS = 20
+# round after the normal ones. Its length is settings["showcase_seconds"]
+# (SHOWCASE_SECONDS is the default). Every debuff takes a turn in this order,
+# one at a time, each with its own banner, and a clear break between turns so
+# they don't slam into each other. Food falls like a "hard" round so there's
+# plenty to catch while it plays.
+SHOWCASE_SECONDS = 48
+# Shortest breather between debuffs. A longer round opens this up (length / 20)
+# so a long bonus round still has space between turns.
+SHOWCASE_GAP_SECONDS = 2.5
+# Each debuff stays on at least this long. If the round is too short to afford
+# that and a full break, the breaks shrink first.
+SHOWCASE_MIN_TURN = 3.0
 SHOWCASE_ORDER = [
     "full_bellies",   # easy to see: everyone slows down
     "topsy_turvy",    # the funny one
@@ -90,9 +98,53 @@ SHOWCASE_ORDER = [
 TIERS["showcase"] = {"speed": 1.2, "gap": 0.85, "bad": 1.5, "debuff": True, "frenzy_at": 1.0}
 
 
-def showcase_step(elapsed, length):
-    """Which debuff (0 to 5) is on, this many seconds into a showcase round."""
-    if length <= 0:
-        return 0
-    per_debuff = length / len(SHOWCASE_ORDER)
-    return max(0, min(len(SHOWCASE_ORDER) - 1, int(elapsed / per_debuff)))
+def showcase_slices(length):
+    """(seconds each debuff stays on, seconds of clear play between them)."""
+    count = len(SHOWCASE_ORDER)
+    breaks = count - 1
+    if count == 0 or length <= 0:
+        return 0.0, 0.0
+    if breaks == 0:
+        return float(length), 0.0
+    gap = max(SHOWCASE_GAP_SECONDS, length / 20.0)
+    turn = (length - gap * breaks) / count
+    if turn < SHOWCASE_MIN_TURN:
+        turn = min(SHOWCASE_MIN_TURN, length / count)
+        gap = max(0.0, (length - turn * count) / breaks)
+    return turn, gap
+
+
+def showcase_timeline(length):
+    """(start, end, debuff or None) windows covering the showcase round.
+
+    None is a clear break: no debuff, so the next one doesn't arrive immediately.
+    """
+    turn, gap = showcase_slices(length)
+    windows = []
+    t = 0.0
+    last = len(SHOWCASE_ORDER) - 1
+    for i, name in enumerate(SHOWCASE_ORDER):
+        windows.append((t, t + turn, name))
+        t += turn
+        if i < last and gap > 0:
+            windows.append((t, t + gap, None))
+            t += gap
+    if windows:
+        start, _end, debuff = windows[-1]
+        # Rounding can leave the last turn a hair short of the round timer.
+        windows[-1] = (start, max(_end, float(length)), debuff)
+    return windows
+
+
+def showcase_window(elapsed, length):
+    """Which window is active: (index, debuff or None, window length in seconds)."""
+    windows = showcase_timeline(length)
+    if not windows:
+        return 0, None, 0.0
+    if elapsed < 0:
+        elapsed = 0.0
+    for i, (start, end, debuff) in enumerate(windows):
+        if elapsed < end or i == len(windows) - 1:
+            return i, debuff, end - start
+    start, end, debuff = windows[-1]
+    return len(windows) - 1, debuff, end - start

@@ -71,8 +71,11 @@
         <label class="checkbox-setting">
             <input type="checkbox" id="showcase-round">
             <span>Debuff showcase round
-                <small>A 20-second bonus round after the last one. Every debuff takes a turn, one at a time, each with its own banner.</small>
+                <small>An extra round after the last one. Each debuff takes a turn, with a short break before the next so they don't pile on. Turn this on to set how long it lasts.</small>
             </span>
+        </label>
+        <label id="showcase-seconds-label" class="hidden">Bonus round length (seconds)
+            <input type="number" id="showcase-seconds" min="30" max="120" step="1">
         </label>
         <small>The first countdown stays at least 5 seconds so the game page can load. Humans and bots together can't be more than the max players.</small>
     </div>

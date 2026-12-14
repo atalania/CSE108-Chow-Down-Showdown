@@ -14,7 +14,7 @@ import threading
 from models import ANIMALS, HAMSTER_COLORS, utcnow
 from game.intensity import (TIERS, DEBUFFS, FULL_BELLIES_SPEED, TINY_MOUTHS_REACH,
                             SLEEPY_COOLDOWN_MULT, BUTTER_GRIP, get_tier, roll_debuff,
-                            SHOWCASE_SECONDS, SHOWCASE_ORDER, showcase_step)
+                            SHOWCASE_SECONDS, SHOWCASE_ORDER, showcase_window)
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -193,6 +193,7 @@ SETTING_LIMITS = {
     "break_seconds": (0, 30, "The break must be 0-30 seconds."),
     "faint_seconds": (1, 15, "Faint time must be 1-15 seconds."),
     "bots": (0, MAX_BOTS, "Bots must be 0-3."),
+    "showcase_seconds": (30, 120, "Bonus round length must be 30-120 seconds."),
 }
 
 DEFAULT_SETTINGS = {
@@ -204,8 +205,11 @@ DEFAULT_SETTINGS = {
     "faint_seconds": FAINT_SECONDS,
     "bots": 0,
     "bot_difficulty": "normal",
-    # A bonus round after the last one where every debuff takes a turn (game/intensity.py)
+    # A bonus round after the last one where every debuff takes a turn (game/intensity.py).
+    # showcase_seconds is how long that round lasts. Breaks between debuffs are
+    # worked out from the length in intensity.py.
     "showcase_round": False,
+    "showcase_seconds": SHOWCASE_SECONDS,
 }
 
 # ---------- All the rooms that exist right now ----------
@@ -1233,7 +1237,9 @@ class Room:
 
     def round_length(self):
         """Seconds in the current round. The showcase round has its own length."""
-        return SHOWCASE_SECONDS if self.is_showcase_round() else self.settings["round_seconds"]
+        if self.is_showcase_round():
+            return self.settings.get("showcase_seconds", SHOWCASE_SECONDS)
+        return self.settings["round_seconds"]
 
     def _start_round_intensity(self, now):
         if self.is_showcase_round():
@@ -1250,20 +1256,23 @@ class Room:
             self.events.append({"type": "intensity", "tier": self.tier, "debuff": self.debuff, "info": DEBUFFS[self.debuff] if self.debuff else None})
 
     def _update_showcase(self, now):
-        """Showcase round: move on to the next debuff when its turn comes."""
+        """Showcase round: next debuff when its turn starts, then a clear break."""
         if self.tier != "showcase":
             return
-        index = showcase_step(now - self.round_started_at, self.round_length())
+        length = self.round_length()
+        index, debuff, window = showcase_window(now - self.round_started_at, length)
         if index == self.showcase_index:
             return
         self.showcase_index = index
-        debuff = SHOWCASE_ORDER[index]
         self._set_debuff(debuff, now)
+        # A break has no banner. The previous one is timed to end as the turn does.
+        if debuff is None:
+            return
         self.events.append({
             "type": "intensity", "tier": "showcase", "debuff": debuff, "info": DEBUFFS[debuff],
-            "step": index + 1, "steps": len(SHOWCASE_ORDER),
-            # How long this debuff lasts, so the banner can stay up for its whole turn
-            "seconds": round(self.round_length() / len(SHOWCASE_ORDER), 2),
+            "step": SHOWCASE_ORDER.index(debuff) + 1, "steps": len(SHOWCASE_ORDER),
+            # How long this debuff stays on, so the banner can last the whole turn
+            "seconds": round(window, 2),
         })
 
     def _set_debuff(self, debuff, now=0.0):

@@ -236,7 +236,7 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `join_room` | "Join" clicked | `code` |
 | `leave_room` | "Leave" clicked | nothing |
 | `select_character` | A player picks or locks in an animal | `animal` (`hamster`, `cat`, or `dog`), `color` (`brown`, `golden`, `white`, `gray`, `black`, or `ginger`), `confirm` (`true` locks the pair, `false` is still choosing) |
-| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`), `showcase_round` (`true` adds a 20-second bonus round at the end where every debuff takes a turn) |
+| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`), `showcase_round` (`true` adds a bonus round at the end where every debuff takes a turn, with a short break between them), `showcase_seconds` (30–120, how long that bonus round lasts; default 48) |
 | `start_game` | Host clicks "Start" | nothing |
 
 **The server sends back:**
@@ -247,7 +247,7 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `lobby_error` | Something went wrong | `message` (e.g., "Room is full", "That brown cat is already taken", "Everyone needs to confirm an animal and a color first."). Show it on the page |
 | `game_starting` | The host started the game | `code`. Send everyone to `/game/<code>` |
 
-Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_color` (same as `color`), `confirmed`, and `is_bot`. `settings` is the full set from the table above, including `bot_difficulty`. Defaults are 3 rounds, 4 players, 30-second rounds, a 3-second countdown, a 5-second break, a 3-second faint, and 0 bots on normal.
+Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_color` (same as `color`), `confirmed`, and `is_bot`. `settings` is the full set from the table above, including `bot_difficulty`. Defaults are 3 rounds, 4 players, 30-second rounds, a 3-second countdown, a 5-second break, a 3-second faint, and 0 bots on normal. The debuff showcase round is off; when it's on, it defaults to 48 seconds, and each debuff is followed by a short clear break.
 
 Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it. The Start button stays disabled until every human has confirmed. Bots are always confirmed, and a bot never becomes the host. The first countdown of a match stays at least 5 seconds so the game page has time to load, even if the host picked a shorter countdown. Humans plus bots can't be more than `max_players`. A joining human can take a bot's spot.
 

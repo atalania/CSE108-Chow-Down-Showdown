@@ -126,7 +126,9 @@ socket.on("room_update", (room) => {
         room.settings.break_seconds + "s break · " +
         room.settings.faint_seconds + "s faint · " +
         botText +
-        (room.settings.showcase_round ? " · + debuff showcase round" : "");
+        (room.settings.showcase_round
+            ? " · + " + (room.settings.showcase_seconds || 48) + "s debuff showcase"
+            : "");
 
     const amHost = room.host_id === MY_USER_ID;
     // Bots are always confirmed. Only humans have to lock in a character.
@@ -140,7 +142,7 @@ socket.on("room_update", (room) => {
     if (amHost) fillTimeSettings(room.settings);
 });
 
-["rounds", "max-players", "round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty", "showcase-round"].forEach((id) => {
+["rounds", "max-players", "round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty", "showcase-round", "showcase-seconds"].forEach((id) => {
     document.getElementById(id).addEventListener("change", sendTimeSettings);
 });
 
@@ -334,7 +336,14 @@ function fillTimeSettings(settings) {
     setIfIdle("bot-difficulty", settings.bot_difficulty || "normal");
     const showcase = document.getElementById("showcase-round");
     if (document.activeElement !== showcase) showcase.checked = Boolean(settings.showcase_round);
+    setIfIdle("showcase-seconds", settings.showcase_seconds ?? 48);
+    syncShowcaseField();
     fillingTimeSettings = false;
+}
+
+function syncShowcaseField() {
+    const on = document.getElementById("showcase-round").checked;
+    document.getElementById("showcase-seconds-label").classList.toggle("hidden", !on);
 }
 
 function readClamped(id, low, high, fallback) {
@@ -348,6 +357,7 @@ function readClamped(id, low, high, fallback) {
 
 function sendTimeSettings() {
     if (fillingTimeSettings || !currentSettings) return;
+    syncShowcaseField();
     socket.emit("update_settings", {
         rounds: readClamped("rounds", 1, 5, 3),
         max_players: readClamped("max-players", 2, 4, 4),
@@ -358,6 +368,7 @@ function sendTimeSettings() {
         bots: readClamped("bots", 0, 3, 0),
         bot_difficulty: document.getElementById("bot-difficulty").value,
         showcase_round: document.getElementById("showcase-round").checked,
+        showcase_seconds: readClamped("showcase-seconds", 30, 120, 48),
     });
 }
 
