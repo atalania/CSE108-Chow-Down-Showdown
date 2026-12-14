@@ -297,8 +297,8 @@ function noteItemMotion(item, now) {
 }
 
 function placeItem(el, track) {
-    const x = Math.round(track.shownX - ITEM_SIZE / 2);
-    const y = Math.round(track.shownY - ITEM_SIZE / 2);
+    const x = track.shownX - ITEM_SIZE / 2;
+    const y = track.shownY - ITEM_SIZE / 2;
     if (el._tx === x && el._ty === y) return;
     el._tx = x;
     el._ty = y;
@@ -612,7 +612,7 @@ let grandpaTrack = null;     // last server x, speed, and where he's drawn
 // the rise/wobble animations, which use "transform".
 const CAN_TRANSLATE = "translate" in grandpaEl.style;
 function placeGrandpa(x) {
-    const left = Math.round(x - GRANDPA_WIDTH / 2);
+    const left = x - GRANDPA_WIDTH / 2;
     if (grandpaEl._left === left) return;
     grandpaEl._left = left;
     if (CAN_TRANSLATE) {
@@ -1551,8 +1551,8 @@ function placeHamster(el, pose) {
     const width = pose.width;
     const body = 50 + (width - 60) * 0.3;
     const lift = pose.height > 0.5 ? pose.height : 0;
-    const left = Math.round(pose.x - width / 2);
-    const top = Math.round(FLOOR_Y + 25 - body - lift);
+    const left = pose.x - width / 2;
+    const top = FLOOR_Y + 25 - body - lift;
     // Width and height do need a layout, but they only change when the animal grows.
     if (el._w !== width) {
         el._w = width;
@@ -1560,8 +1560,8 @@ function placeHamster(el, pose) {
         el.style.width = width + "px";
         el.style.height = body + "px";
     }
-    // Skip the write when the rounded pixel didn't move. Phones choke on a
-    // style change for every animal, every frame, even when nothing changed.
+    // Sub-pixel positions stay. Rounding them made a release hitch: the glide
+    // into a stop crossed the next pixel in one jump. Skip only a real repeat.
     if (el._left !== left || el._top !== top) {
         el._left = left;
         el._top = top;
