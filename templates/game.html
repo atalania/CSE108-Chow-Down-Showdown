@@ -22,7 +22,19 @@
                 <span id="ability-status"></span>
             </span>
             <span id="my-hearts"></span>
-            <button id="sound-btn" class="sound-btn" title="Sound on/off">🔊</button>
+            <div class="sound-control">
+                <button id="sound-btn" class="sound-btn" type="button" title="Volume" aria-expanded="false" aria-controls="volume-panel">🔊</button>
+                <div id="volume-panel" class="volume-panel" hidden>
+                    <label class="volume-row">
+                        Music
+                        <input id="music-volume" type="range" min="0" max="100" value="15" aria-label="Music volume">
+                    </label>
+                    <label class="volume-row">
+                        Effects
+                        <input id="sfx-volume" type="range" min="0" max="100" value="100" aria-label="Sound effects volume">
+                    </label>
+                </div>
+            </div>
         </span>
     </div>
     <p id="leave-notice" class="leave-notice" hidden></p>
@@ -40,11 +52,61 @@
         </div>
     </div>
 
+    <!-- What every item is worth. Built from ITEM_TYPES in game/rooms.py, so it
+         always matches the real rules. A column beside the kitchen on wide screens,
+         a row of chips under it on phones. -->
+    <aside id="legend" class="legend" aria-label="What each item is worth">
+        <h2 class="legend-title">What's falling?</h2>
+        <div class="legend-group good">
+            <h3>Catch these</h3>
+            <ul>
+            {% for row in legend.rows if not row.bad %}
+                <li class="legend-row{% if row.type == 'chicken' %} special{% endif %}" data-item="{{ row.type }}">
+                    <img src="{{ url_for('static', filename='assets/items/' + row.art + '.png') }}" alt="">
+                    <span class="legend-name">{{ row.name }}{% if row.note %} <small>{{ row.note }}</small>{% endif %}</span>
+                    <span class="legend-value">{{ row.value }}</span>
+                </li>
+            {% endfor %}
+            </ul>
+        </div>
+        <div class="legend-group bad">
+            <h3>Dodge these</h3>
+            <ul>
+            {% for row in legend.rows if row.bad %}
+                <li class="legend-row" data-item="{{ row.type }}">
+                    <img src="{{ url_for('static', filename='assets/items/' + row.art + '.png') }}" alt="">
+                    <span class="legend-name">{{ row.name }}</span>
+                    <span class="legend-value">&minus;1 ❤️</span>
+                </li>
+            {% endfor %}
+            </ul>
+        </div>
+        <p class="legend-note">Lose all {{ legend.hearts }} ❤️ and you faint and drop {{ legend.faint_penalty }} points.</p>
+        <p class="legend-note frenzy-note">Frenzy! Good food is worth &times;{{ legend.frenzy_mult }}.</p>
+    </aside>
+
+    <!-- Phone and tablet buttons (hidden on computers with a mouse).
+         Move on the left thumb, Jump and your power on the right. -->
     <div class="touch-controls">
-        <button id="left-btn" type="button">◀</button>
-        <button id="jump-btn" type="button" aria-label="Jump">⤒</button>
-        <button id="ability-btn" type="button" aria-label="Use ability">✨</button>
-        <button id="right-btn" type="button">▶</button>
+        <div class="touch-group touch-move">
+            <button id="left-btn" class="touch-btn move" type="button" aria-label="Move left">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg>
+            </button>
+            <button id="right-btn" class="touch-btn move" type="button" aria-label="Move right">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 8 8-8 8"/></svg>
+            </button>
+        </div>
+        <div class="touch-group touch-actions">
+            <button id="jump-btn" class="touch-btn jump" type="button" aria-label="Jump">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 11l7-7 7 7"/></svg>
+                <span class="touch-label">Jump</span>
+            </button>
+            <button id="ability-btn" class="touch-btn power ready" type="button" aria-label="Use your power">
+                <span id="ability-btn-fill" class="power-fill"></span>
+                <span id="ability-btn-icon" class="touch-icon">✨</span>
+                <span id="ability-btn-label" class="touch-label">Power</span>
+            </button>
+        </div>
     </div>
 
     <ol id="scoreboard" class="scoreboard"></ol>
@@ -58,6 +120,7 @@
     const WORLD_WIDTH = {{ world_width }};
     const WORLD_HEIGHT = {{ world_height }};
     const LOBBY_URL = "{{ url_for('pages.lobby') }}";
+    const ITEM_FILES = {{ item_art|tojson }};   // item type -> picture name (ITEM_ART in rooms.py)
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
 <script src="{{ url_for('static', filename='js/game.js') }}"></script>

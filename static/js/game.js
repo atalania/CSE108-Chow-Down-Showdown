@@ -120,6 +120,7 @@ socket.on("state", (state) => {
     handleEvents(state.events || [], state.hamsters);
     setMusicSpeed(Boolean(state.frenzy));
     world.classList.toggle("frenzy", Boolean(state.frenzy));
+    if (legendEl) legendEl.classList.toggle("frenzy", Boolean(state.frenzy));
 });
 
 function drawHamsters(hamsters) {
@@ -283,17 +284,8 @@ function placeItem(el, track) {
         (track.shownY - ITEM_SIZE / 2) + "px)";
 }
 
-// Server item types (game/rooms.py) don't match the filenames in static/assets/items/.
-const ITEM_FILES = {
-    seed: "sunflower_seed",
-    golden_seed: "golden_sunflower_seed",
-    pepper: "chili_pepper",
-    cheese: "cheese",
-    carrot: "carrot",
-    fork: "fork",
-    slipper: "slipper",
-    chicken: "golden_fried_chicken",
-};
+// ITEM_FILES (item type -> picture name in static/assets/items/) comes from
+// ITEM_ART in game/rooms.py, written into game.html, so there's one list to keep up to date.
 // Golden seeds and the chicken are rare, so they were often loaded for the first
 // time mid-round, right when they mattered most.
 Object.values(ITEM_FILES).forEach((file) => preloadImage("/static/assets/items/" + file + ".png"));
@@ -327,7 +319,7 @@ function setText(id, text) {
 
 function drawHud(state) {
     setText("round-text",
-        "Round " + state.round + " / " + state.total_rounds +
+        (state.showcase ? "Bonus round" : "Round " + state.round + " / " + state.total_rounds) +
         (state.frenzy ? "  ·  2×" : "") +
         (state.debuff ? "  ·  " + state.debuff.icon + " " + state.debuff.name : ""));
     setText("timer-text",
@@ -345,7 +337,10 @@ function drawHud(state) {
         const key = state.round + ":" + secondsLeft;
         if (key !== countdownKey) {
             countdownKey = key;
-            showOverlay("Round " + state.round + "<br><big>" + secondsLeft + "</big>");
+            const title = state.showcase
+                ? "Bonus round<br><small>Every debuff takes a turn!</small>"
+                : "Round " + state.round;
+            showOverlay(title + "<br><big>" + secondsLeft + "</big>");
             if (secondsLeft !== lastCountdownNumber && secondsLeft <= 3 && secondsLeft > 0) {
                 playSound("tick");
             }
@@ -376,12 +371,13 @@ function drawAbilityHud(me) {
     if (hud.hidden) hud.hidden = false;
     setText("ability-icon", me.ability_icon || "");
     setText("ability-name", me.ability_name);
-    if (me.ability_icon) setText("ability-btn", me.ability_icon);
+    if (me.ability_icon) setText("ability-btn-icon", me.ability_icon);
 
     const left = me.cooldown_left || 0;
     const total = me.cooldown_total || 1;
     const status = document.getElementById("ability-status");
     const fill = document.getElementById("ability-meter-fill");
+    drawAbilityButton(me.ability_name, left, total);
     if (left <= 0) {
         setText("ability-status", "Ready");
         if (abilityStatusClass !== "ability-status ready") {
@@ -404,6 +400,22 @@ function drawAbilityHud(me) {
             fill.style.width = width;
         }
     }
+}
+
+// The phone power button: your power's name when it's ready (solid and pulsing),
+// the seconds left while it recharges (filling up from the bottom).
+let abilityButtonState = "";
+function drawAbilityButton(name, left, total) {
+    const ready = left <= 0;
+    const fill = ready ? 0 : Math.round(100 * Math.max(0, 1 - left / total));
+    const key = (ready ? "R" : "C") + fill + ":" + (ready ? name : left.toFixed(1));
+    if (key === abilityButtonState) return;
+    abilityButtonState = key;
+    const btn = document.getElementById("ability-btn");
+    btn.classList.toggle("ready", ready);
+    btn.setAttribute("aria-label", ready ? "Use " + name : name + " recharging");
+    document.getElementById("ability-btn-fill").style.height = fill + "%";
+    setText("ability-btn-label", ready ? name : left.toFixed(1) + "s");
 }
 
 function drawScoreboard(hamsters) {
@@ -652,22 +664,29 @@ function handleEvents(events, hamsters) {
         const isMe = e.id === MY_USER_ID;
 
         if (e.type === "catch") {
-            const big = e.points >= 10;
-            popup(e.x, "+" + e.points, (big ? "big " : "") + (isMe ? "mine" : ""));
             chomp(e.id);
-            if (isMe) playSound(big ? "golden" : "catch");
+            // Grandpa's chicken gets its own jackpot (chicken_caught, below).
+            if (e.item === "chicken") return;
+            const size = e.points >= 10 ? "big" : e.points >= 3 ? "mid" : "";
+            popup(e.x, "+" + e.points, size + (isMe ? " mine" : " others"), e.item);
+            if (isMe) {
+                // Pachinko coins: one chime for a seed, a little run for 3, a payout for 10
+                playSound(e.points >= 10 ? "payout" : e.points >= 3 ? "coin3" : "coin");
+                flashLegend(e.item);
+            }
 
         } else if (e.type === "hit") {
             if (e.fainted) {
-                popup(e.x, e.lost ? "😵 -" + e.lost : "😵", "bad big");
+                popup(e.x, e.lost ? "😵 −" + e.lost : "😵", "bad big" + (isMe ? " mine" : " others"));
                 if (isMe) {
                     playSound("faint");
                     shake();
                 }
             } else {
-                popup(e.x, "-❤️", "bad");
+                popup(e.x, "−1 ❤️", "bad" + (isMe ? " mine" : " others"), e.item);
                 if (isMe) playSound("hit");
             }
+            if (isMe) flashLegend(e.item);
 
         } else if (e.type === "grandpa_arrives") {
             showBanner("👴 Grandpa's sneaking snacks!", "", 2200);
@@ -682,16 +701,23 @@ function handleEvents(events, hamsters) {
         //Added for debuffs    
         } else if (e.type === "intensity") {
             if (e.info) {
-                showBanner(e.info.icon + " " + e.info.name + "!\n" + e.info.description, "debuff", 3200);
-                playSound("slowed");
-            } 
+                // In the showcase round each debuff gets a short turn, so its banner
+                // stays up for the whole turn and says which one of the six it is.
+                const showcase = e.tier === "showcase";
+                const count = showcase ? "  (" + e.step + "/" + e.steps + ")" : "";
+                const ms = showcase ? Math.max(1500, e.seconds * 1000 - 150) : 3200;
+                showBanner(e.info.icon + " " + e.info.name + "!" + count + "\n" + e.info.description,
+                           "debuff", ms);
+                playSound("debuff");
+            }
         } else if (e.type === "chicken_dropped") {
             playSound("whistle");
 
         } else if (e.type === "chicken_caught") {
             const who = e.username === myUsername(hamsters) ? "You" : e.username;
             showBanner("🍗 " + who + " got the fried chicken! Speed boost!", "gold", 2600);
-            playSound("chicken");
+            chickenJackpot(e.x, e.id, e.points, isMe);
+            if (isMe) flashLegend("chicken");
 
         } else if (e.type === "chicken_missed") {
             showBanner("🍗 The chicken hit the floor... nobody got it!", "", 2000);
@@ -701,7 +727,13 @@ function handleEvents(events, hamsters) {
             playSound("pouch_open");
 
         } else if (e.type === "store") {
-            popup(e.x, "stored", "");
+            if (e.item !== "chicken") {
+                popup(e.x, "👛", "mid" + (isMe ? " mine" : " others"), e.item);
+                if (isMe) {
+                    playSound("coin");
+                    flashLegend(e.item);
+                }
+            }
 
         } else if (e.type === "pouch_bank") {
             popup(e.x, "+" + e.points, "big");
@@ -764,14 +796,101 @@ function myUsername(hamsters) {
     return me ? me.username : null;
 }
 
-function popup(x, text, extraClass) {
+function popup(x, text, extraClass, itemType) {
     const el = document.createElement("div");
     el.className = "popup " + (extraClass || "");
-    el.textContent = text;
-    el.style.left = x + "px";
-    el.style.top = (FLOOR_Y - 70) + "px";
+    const words = document.createElement("span");
+    words.textContent = text;
+    el.appendChild(words);
+    // The caught item rides along, so it's clear what the points were for
+    if (itemType && ITEM_FILES[itemType]) {
+        const img = document.createElement("img");
+        img.src = "/static/assets/items/" + ITEM_FILES[itemType] + ".png";
+        img.alt = "";
+        el.appendChild(img);
+    }
+    // Keep it inside the kitchen so a catch at the wall isn't cut in half
+    el.style.left = Math.max(60, Math.min(WORLD_WIDTH - 60, x)) + "px";
+    el.style.top = (FLOOR_Y - 78) + "px";
     world.appendChild(el);
     el.addEventListener("animationend", () => el.remove());
+    return el;
+}
+
+// ---------- Legend beside the kitchen ----------
+const legendEl = document.getElementById("legend");
+
+function flashLegend(itemType) {
+    if (!legendEl || !itemType) return;
+    const row = legendEl.querySelector('.legend-row[data-item="' + itemType + '"]');
+    if (row) restartClass(row, "legend-hit");
+}
+
+// ---------- Grandpa's chicken: the jackpot ----------
+// A golden flash, light rays and shockwaves at the catcher, a fountain of coins
+// and sparkles, a huge popup, and the winner glows. Everyone sees it; the
+// catcher gets the full-size version, the jackpot sound, and confetti.
+function spawnEffect(className, x, y, style) {
+    const el = document.createElement("div");
+    el.className = className;
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    Object.entries(style || {}).forEach(([key, value]) => el.style.setProperty(key, value));
+    world.appendChild(el);
+    el.addEventListener("animationend", () => el.remove());
+    return el;
+}
+
+function chickenJackpot(x, id, points, isMe) {
+    if (typeof x !== "number") return;
+    const y = FLOOR_Y - 20;
+
+    const flash = spawnEffect("jackpot-flash", 0, 0, { "--x": (100 * x / WORLD_WIDTH) + "%" });
+    flash.style.left = "";
+    flash.style.top = "";
+    spawnEffect("jackpot-rays", x, y);
+    spawnEffect("jackpot-ring", x, y);
+    spawnEffect("jackpot-ring", x, y, { "animation-delay": "0.18s" });
+
+    const coins = isMe ? 20 : 12;
+    for (let i = 0; i < coins; i++) {
+        // Spray upward in a fan, then gravity takes over (see coin-burst in game.css)
+        const angle = (-165 + 150 * Math.random()) * Math.PI / 180;
+        const distance = 90 + 130 * Math.random();
+        spawnEffect("coin", x, y - 10, {
+            "--dx": (Math.cos(angle) * distance).toFixed(0) + "px",
+            "--dy": (Math.sin(angle) * distance).toFixed(0) + "px",
+            "--t": (0.9 + 0.5 * Math.random()).toFixed(2) + "s",
+            "animation-delay": (0.12 * Math.random()).toFixed(2) + "s",
+        });
+    }
+    for (let i = 0; i < 8; i++) {
+        const angle = (-170 + 160 * Math.random()) * Math.PI / 180;
+        const distance = 60 + 120 * Math.random();
+        const sparkle = spawnEffect("coin sparkle", x, y - 20, {
+            "--dx": (Math.cos(angle) * distance).toFixed(0) + "px",
+            "--dy": (Math.sin(angle) * distance).toFixed(0) + "px",
+            "--t": (0.8 + 0.5 * Math.random()).toFixed(2) + "s",
+        });
+        sparkle.textContent = "✨";
+    }
+
+    const pop = popup(x, "+" + (points || 15), "jackpot" + (isMe ? " mine" : " others"), "chicken");
+    const word = document.createElement("span");
+    word.className = "jackpot-word";
+    word.textContent = "JACKPOT!";
+    pop.prepend(word);
+    pop.style.top = (FLOOR_Y - 150) + "px";
+
+    const animal = hamsterEls[id];
+    if (animal) restartClass(animal, "jackpot");
+    shake();
+    if (isMe) {
+        playSound("jackpot");
+        confetti(36);
+    } else {
+        playSound("chicken");
+    }
 }
 
 const banner = document.getElementById("banner");
@@ -857,14 +976,13 @@ function confetti(count) {
 }
 
 // ---------- Sound effects ----------
-// Made with the browser's Web Audio API, so there are no sound files to load.
+// Made with the browser's Web Audio API, so there are no sound files to load
+// (except the three ability sounds in SOUND_FILES).
 // Each sound is a few short notes: [frequency in Hz, start time, length, wave type].
 const SOUNDS = {
     tick:       [[660, 0, 0.08, "square"]],
     go:         [[880, 0, 0.1, "square"], [1320, 0.1, 0.18, "square"]],
-    catch:      [[600, 0, 0.07, "sine", 900]],
-    golden:     [[880, 0, 0.07, "triangle"], [1109, 0.07, 0.07, "triangle"],
-                 [1319, 0.14, 0.07, "triangle"], [1760, 0.21, 0.15, "triangle"]],
+    // (Catches use the pachinko coins in SOUND_FNS below.)
     hit:        [[220, 0, 0.18, "triangle", 110], [90, 0, 0.12, "square"]],
     faint:      [[700, 0, 0.6, "sine", 150]],
     grandpa:    [[392, 0, 0.14, "triangle"], [523, 0.15, 0.14, "triangle"], [659, 0.3, 0.25, "triangle"]],
@@ -886,12 +1004,116 @@ const SOUNDS = {
                  [1047, 0.36, 0.25, "square"], [784, 0.62, 0.12, "square"], [1047, 0.74, 0.5, "square"]],
 };
 
+// Sounds that need more than a few plain notes: pachinko coins and the jackpot.
+// Each gets the audio context and a start time.
+function tone(ctx, at, freq, length, wave, volume, slideTo) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, at);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, at + length);
+    gain.gain.setValueAtTime(volume, at);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
+    osc.connect(gain).connect(sfxOut(ctx));
+    osc.start(at);
+    osc.stop(at + length + 0.02);
+}
+
+// One pachinko coin: a bright metal "ting". The extra, out-of-tune overtones
+// (2.76x and 5.4x) are what make it sound like metal instead of a beep.
+function coinPing(ctx, at, pitch, volume) {
+    [[1, 1], [2.76, 0.42], [5.4, 0.18]].forEach(([ratio, amount]) => {
+        const freq = pitch * ratio;
+        if (freq > 16000) return;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const decay = 0.32 / Math.sqrt(ratio);
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, at);
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(volume * amount, at + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + decay);
+        osc.connect(gain).connect(sfxOut(ctx));
+        osc.start(at);
+        osc.stop(at + decay + 0.02);
+    });
+}
+
+const SOUND_FNS = {
+    // +1: the classic two-step coin "ka-ching"
+    coin(ctx, t) {
+        coinPing(ctx, t, 1976, 0.09);
+        coinPing(ctx, t + 0.07, 2637, 0.11);
+    },
+    // +3: a quick little run of coins
+    coin3(ctx, t) {
+        [1760, 2217, 2637].forEach((pitch, i) => coinPing(ctx, t + i * 0.055, pitch, 0.1));
+        coinPing(ctx, t + 0.19, 3520, 0.09);
+    },
+    // +10 golden seed: a pachinko payout, coins rattling out, then a bright chord
+    payout(ctx, t) {
+        for (let i = 0; i < 10; i++) {
+            coinPing(ctx, t + i * 0.05 + Math.random() * 0.02, 2100 + Math.random() * 1000, 0.07);
+        }
+        [1319, 1661, 1976, 2637].forEach((pitch) => tone(ctx, t + 0.55, pitch, 0.5, "triangle", 0.04));
+    },
+    // Grandpa's chicken: fanfare, a long waterfall of coins, and a shimmering finish
+    jackpot(ctx, t) {
+        [523, 659, 784, 1047].forEach((pitch, i) => tone(ctx, t + i * 0.08, pitch, 0.12, "square", 0.05));
+        tone(ctx, t + 0.32, 1319, 0.5, "square", 0.05);
+        for (let i = 0; i < 28; i++) {
+            const at = t + 0.1 + i * 0.05 + Math.random() * 0.03;
+            coinPing(ctx, at, 1900 + Math.random() * 1500, 0.06);
+        }
+        [1047, 1319, 1568, 2093].forEach((pitch) => tone(ctx, t + 1.5, pitch, 0.9, "triangle", 0.045));
+    },
+    // A debuff kicks in: a wobbly "uh-oh"
+    debuff(ctx, t) {
+        tone(ctx, t, 440, 0.16, "triangle", 0.12, 330);
+        tone(ctx, t + 0.16, 330, 0.28, "triangle", 0.12, 196);
+    },
+};
+
 let audioContext = null;
-let muted = false;
+let sfxGain = null;
+
+// 0–1. Effects at 1 keeps today's mix. Music defaults quiet so it sits under the effects.
+const MUSIC_VOLUME_DEFAULT = 0.15;
+const SFX_VOLUME_DEFAULT = 1;
+
+function readStoredVolume(key) {
+    try {
+        const raw = localStorage.getItem(key);
+        if (raw == null) return null;
+        const value = Number(raw);
+        if (!Number.isFinite(value)) return null;
+        return Math.min(1, Math.max(0, value));
+    } catch (error) {
+        return null;
+    }
+}
+
+let musicVolume = readStoredVolume("musicVolume");
+let sfxVolume = readStoredVolume("sfxVolume");
 try {
-    muted = localStorage.getItem("muted") === "1";
+    // Older builds only had a mute switch. Honor that until each slider is set.
+    if (localStorage.getItem("muted") === "1") {
+        if (musicVolume == null) musicVolume = 0;
+        if (sfxVolume == null) sfxVolume = 0;
+    }
 } catch (error) {
-    // Some browsers block storage; sound just starts on
+    // Some browsers block storage; sound just starts at the defaults
+}
+if (musicVolume == null) musicVolume = MUSIC_VOLUME_DEFAULT;
+if (sfxVolume == null) sfxVolume = SFX_VOLUME_DEFAULT;
+
+function saveVolumes() {
+    try {
+        localStorage.setItem("musicVolume", String(musicVolume));
+        localStorage.setItem("sfxVolume", String(sfxVolume));
+    } catch (error) {
+        // ignore
+    }
 }
 
 function getAudio() {
@@ -899,10 +1121,18 @@ function getAudio() {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         if (!AudioContextClass) return null;
         audioContext = new AudioContextClass();
+        sfxGain = audioContext.createGain();
+        sfxGain.gain.value = sfxVolume;
+        sfxGain.connect(audioContext.destination);
     }
     // Browsers only allow sound after the player has pressed a key or clicked
     if (audioContext.state === "suspended") audioContext.resume();
     return audioContext;
+}
+
+// Every effect goes through this, so one slider scales beeps, coins, and files together.
+function sfxOut(ctx) {
+    return sfxGain || ctx.destination;
 }
 
 const SOUND_FILES = {
@@ -933,14 +1163,18 @@ function playSoundFile(ctx, name) {
     const volume = ctx.createGain();
     source.buffer = loadedSoundFiles[name];
     volume.gain.value = SOUND_FILE_VOLUME;
-    source.connect(volume).connect(ctx.destination);
+    source.connect(volume).connect(sfxOut(ctx));
     source.start();
 }
 
 function playSound(name) {
-    if (muted || !SOUNDS[name]) return;
+    if (sfxVolume <= 0 || !(SOUNDS[name] || SOUND_FNS[name])) return;
     const ctx = getAudio();
     if (!ctx || ctx.state !== "running") return;
+    if (SOUND_FNS[name]) {
+        SOUND_FNS[name](ctx, ctx.currentTime);
+        return;
+    }
     if (loadedSoundFiles[name]) {
         playSoundFile(ctx, name);
         return;
@@ -954,34 +1188,72 @@ function playSound(name) {
         if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + delay + length);
         volume.gain.setValueAtTime(wave === "square" ? 0.05 : 0.15, start + delay);
         volume.gain.exponentialRampToValueAtTime(0.0001, start + delay + length);
-        osc.connect(volume).connect(ctx.destination);
+        osc.connect(volume).connect(sfxOut(ctx));
         osc.start(start + delay);
         osc.stop(start + delay + length + 0.02);
     });
 }
 
 const soundBtn = document.getElementById("sound-btn");
+const volumePanel = document.getElementById("volume-panel");
+const musicSlider = document.getElementById("music-volume");
+const sfxSlider = document.getElementById("sfx-volume");
+
 function updateSoundButton() {
-    soundBtn.textContent = muted ? "🔇" : "🔊";
+    const silent = musicVolume <= 0 && sfxVolume <= 0;
+    soundBtn.textContent = silent ? "🔇" : "🔊";
+    soundBtn.title = silent ? "Volume (muted)" : "Volume";
 }
 
-soundBtn.addEventListener("click", () => {
-    muted = !muted;
-    try {
-        localStorage.setItem("muted", muted ? "1" : "0");
-    } catch (error) {
-        // ignore
-    }
+function setMusicVolume(value) {
+    musicVolume = value;
+    if (bgm) bgm.volume = musicVolume;
+    if (musicVolume <= 0) stopMusic();
+    else startMusic();
+}
+
+function setSfxVolume(value) {
+    sfxVolume = value;
+    if (sfxGain) sfxGain.gain.value = sfxVolume;
+}
+
+function setVolumePanelOpen(open) {
+    volumePanel.hidden = !open;
+    soundBtn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+musicSlider.value = String(Math.round(musicVolume * 100));
+sfxSlider.value = String(Math.round(sfxVolume * 100));
+
+musicSlider.addEventListener("input", () => {
+    setMusicVolume(Number(musicSlider.value) / 100);
+    saveVolumes();
     updateSoundButton();
+});
 
-    if (muted) {
-        stopMusic();
-    } else {
-        startMusic();
+let lastSfxPreview = 0;
+sfxSlider.addEventListener("input", () => {
+    setSfxVolume(Number(sfxSlider.value) / 100);
+    saveVolumes();
+    updateSoundButton();
+    const now = performance.now();
+    if (sfxVolume > 0 && now - lastSfxPreview > 140) {
+        lastSfxPreview = now;
+        playSound("tick");
     }
+});
 
+soundBtn.addEventListener("click", () => {
+    setVolumePanelOpen(volumePanel.hidden);
     soundBtn.blur();   // so the spacebar/arrow keys don't keep "clicking" it
 });
+
+document.addEventListener("pointerdown", (event) => {
+    if (volumePanel.hidden) return;
+    if (event.target.closest(".sound-control")) return;
+    setVolumePanelOpen(false);
+});
+
 updateSoundButton();
 
 // Unlock sound on the first key press or tap
@@ -991,9 +1263,8 @@ loadSoundFiles();
 
 // ---------- Background music ----------
 const bgm = document.getElementById("bgm");
-const MUSIC_VOLUME = 0.15;   // 0 = silent, 1 = full volume. Keep it quiet!
 const FRENZY_MUSIC_RATE = 1.4;   // the kitchen theme speeds up during frenzy
-if (bgm) bgm.volume = MUSIC_VOLUME;
+if (bgm) bgm.volume = musicVolume;
 
 function setMusicSpeed(frenzy) {
     if (!bgm) return;
@@ -1002,7 +1273,8 @@ function setMusicSpeed(frenzy) {
 }
 
 function startMusic() {
-    if (muted || !bgm) return;
+    if (musicVolume <= 0 || !bgm) return;
+    bgm.volume = musicVolume;
     bgm.play().catch(() => {});   // the browser may block it until the first key press
 }
 
@@ -1349,6 +1621,8 @@ function setKey(direction, pressed) {
 }
 
 document.addEventListener("keydown", (e) => {
+    // Arrow keys on a volume slider should change that slider, not run the pet.
+    if (e.target.closest && e.target.closest(".volume-panel")) return;
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setKey("left", true);
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setKey("right", true);
     // Space jumps, X uses the ability. Ignore the keyboard's auto-repeat.
@@ -1363,6 +1637,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("keyup", (e) => {
+    if (e.target.closest && e.target.closest(".volume-panel")) return;
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setKey("left", false);
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setKey("right", false);
 });
@@ -1375,12 +1650,31 @@ window.addEventListener("blur", () => {
 
 // Touch buttons for phones. Capture the pointer so a finger that slides off
 // the button still sends the release. Without that, the animal keeps running.
+// A tiny buzz on phones that support it (Android), so a press is felt.
+function buzz() {
+    try {
+        if (navigator.vibrate) navigator.vibrate(8);
+    } catch (error) { /* not allowed here */ }
+}
+
+// Shows the button pushed in while a finger is on it (:active is unreliable on phones).
+function holdLook(btn) {
+    const up = () => btn.classList.remove("pressed");
+    btn.addEventListener("pointerdown", () => btn.classList.add("pressed"));
+    btn.addEventListener("pointerup", up);
+    btn.addEventListener("pointercancel", up);
+    btn.addEventListener("pointerleave", up);
+    btn.addEventListener("lostpointercapture", up);
+}
+
 [["left-btn", "left"], ["right-btn", "right"]].forEach(([id, direction]) => {
     const btn = document.getElementById(id);
+    holdLook(btn);
     btn.addEventListener("pointerdown", (event) => {
         event.preventDefault();
         try { btn.setPointerCapture(event.pointerId); } catch (error) { /* already gone */ }
         setKey(direction, true);
+        buzz();
     });
     const release = (event) => {
         try {
@@ -1393,16 +1687,20 @@ window.addEventListener("blur", () => {
 });
 
 const jumpBtn = document.getElementById("jump-btn");
+holdLook(jumpBtn);
 jumpBtn.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     requestJump();
+    buzz();
     jumpBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 
 const abilityBtn = document.getElementById("ability-btn");
+holdLook(abilityBtn);
 abilityBtn.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     useAbility();
+    buzz();
     abilityBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 
@@ -1415,3 +1713,14 @@ function fitWorld() {
 }
 window.addEventListener("resize", fitWorld);
 fitWorld();
+
+// A phone on its side has no room to spare: scroll the nav bar away so the
+// whole kitchen and the side buttons fit on the screen.
+const SIDEWAYS_PHONE = "(orientation: landscape) and (max-height: 500px) and (not ((hover: hover) and (pointer: fine)))";
+function fitSidewaysPhone() {
+    if (window.matchMedia && window.matchMedia(SIDEWAYS_PHONE).matches) {
+        document.querySelector(".game-layout").scrollIntoView({ block: "start" });
+    }
+}
+window.addEventListener("orientationchange", () => setTimeout(() => { fitWorld(); fitSidewaysPhone(); }, 250));
+fitSidewaysPhone();

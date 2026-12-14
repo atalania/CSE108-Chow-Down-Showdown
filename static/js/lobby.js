@@ -54,17 +54,35 @@ const ANIMALS_INFO = {
     hamster: {
         emoji: "🐹",
         ability: "Cheek Pouch",
-        how: "Opens your cheeks for a few seconds. Snacks you catch are stored (up to 3), then scored with a bonus point each. You move slower while they're stored.",
+        points: [
+            "Stores up to 3 good snacks for a few seconds. Extra catches score right away.",
+            "When it closes, each snack pays half its value extra, at least +2.",
+            "You move slower while snacks are stored.",
+            "A bark knocks one snack out, and that snack is lost.",
+            "Banked pouch points stay safe if you faint.",
+        ],
     },
     cat: {
         emoji: "🐱",
         ability: "Pounce",
-        how: "Dashes the way you're facing, with a wider mouth. You can't move for a moment after you land, and a chubbier cat doesn't jump as far.",
+        points: [
+            "Dashes the way you're facing, with a wider mouth.",
+            "You pass through other animals during the dash.",
+            "You can't move or jump for a moment after you land.",
+            "A chubbier cat doesn't dash as far.",
+            "A bark stops you mid-dash.",
+        ],
     },
     dog: {
         emoji: "🐶",
         ability: "Bark",
-        how: "Slows nearby animals and tugs falling snacks toward you. You pause briefly after the bark.",
+        points: [
+            "Slows nearby animals, but never freezes them.",
+            "Tugs falling snacks toward you. Bad items stay put.",
+            "Knocks one snack out of a hamster's open pouch, and stops a pouncing cat mid-dash.",
+            "Reaches a bit farther when only two animals are in the match.",
+            "You pause briefly after the bark.",
+        ],
     },
 };
 
@@ -107,7 +125,8 @@ socket.on("room_update", (room) => {
         room.settings.countdown_seconds + "s countdown · " +
         room.settings.break_seconds + "s break · " +
         room.settings.faint_seconds + "s faint · " +
-        botText;
+        botText +
+        (room.settings.showcase_round ? " · + debuff showcase round" : "");
 
     const amHost = room.host_id === MY_USER_ID;
     // Bots are always confirmed. Only humans have to lock in a character.
@@ -121,7 +140,7 @@ socket.on("room_update", (room) => {
     if (amHost) fillTimeSettings(room.settings);
 });
 
-["rounds", "max-players", "round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty"].forEach((id) => {
+["rounds", "max-players", "round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty", "showcase-round"].forEach((id) => {
     document.getElementById(id).addEventListener("change", sendTimeSettings);
 });
 
@@ -221,7 +240,7 @@ function renderCharacterPicker(room) {
     ANIMALS.forEach((name) => {
         const button = document.createElement("button");
         button.type = "button";
-        const info = ANIMALS_INFO[name] || { emoji: "🐾", ability: "Ability", how: "" };
+        const info = ANIMALS_INFO[name] || { emoji: "🐾", ability: "Ability", points: [] };
         button.className = "animal-option" + (name === animal ? " selected" : "");
         button.disabled = locked;
         const emoji = document.createElement("span");
@@ -233,9 +252,13 @@ function renderCharacterPicker(room) {
         const ability = document.createElement("span");
         ability.className = "ability-name";
         ability.textContent = info.ability;
-        const how = document.createElement("span");
+        const how = document.createElement("ul");
         how.className = "ability-how";
-        how.textContent = info.how;
+        (info.points || []).forEach((text) => {
+            const item = document.createElement("li");
+            item.textContent = text;
+            how.appendChild(item);
+        });
         button.append(emoji, label, ability, how);
         button.addEventListener("click", () => {
             socket.emit("select_character", { animal: name, color: color, confirm: false });
@@ -309,6 +332,8 @@ function fillTimeSettings(settings) {
     setIfIdle("faint-seconds", settings.faint_seconds);
     setIfIdle("bots", settings.bots || 0);
     setIfIdle("bot-difficulty", settings.bot_difficulty || "normal");
+    const showcase = document.getElementById("showcase-round");
+    if (document.activeElement !== showcase) showcase.checked = Boolean(settings.showcase_round);
     fillingTimeSettings = false;
 }
 
@@ -332,6 +357,7 @@ function sendTimeSettings() {
         faint_seconds: readClamped("faint-seconds", 1, 15, 3),
         bots: readClamped("bots", 0, 3, 0),
         bot_difficulty: document.getElementById("bot-difficulty").value,
+        showcase_round: document.getElementById("showcase-round").checked,
     });
 }
 
