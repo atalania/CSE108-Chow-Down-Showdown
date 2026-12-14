@@ -473,8 +473,13 @@ def on_input(data):
         _room, hamster = _this_tabs_hamster(user_id)
         if hamster is None:
             return
-        hamster.moving_left = bool(data.get("left"))
-        hamster.moving_right = bool(data.get("right"))
+        left = bool(data.get("left"))
+        right = bool(data.get("right"))
+        # Topsy Turvy flips the keys here, once. The browser flips its prediction the same way.
+        if hamster.debuff == "topsy_turvy":
+            left, right = right, left
+        hamster.moving_left = left
+        hamster.moving_right = right
         _remember_seq(hamster, _input_seq(data))
 
 
@@ -510,8 +515,9 @@ def game_loop(app, code):
             try:
                 event = room.update(now, dt)
                 state = room.state_dict(now)
-                # Names, animals, and colors only go out when someone joins or leaves.
-                roster_key = room.roster_key()
+                # Names and colors go out when the lineup changes. Debuff is included
+                # because Sleepy Pets changes cooldown_total, which lives on the roster.
+                roster_key = (room.roster_key(), room.debuff)
                 if roster_key != last_roster_key:
                     state["roster"] = room.roster()
                     last_roster_key = roster_key
