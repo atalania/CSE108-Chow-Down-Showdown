@@ -15,7 +15,7 @@
 
 .hud { grid-area: hud; }
 #leave-notice { grid-area: notice; }
-#game-frame { grid-area: frame; }
+.frame-shell { grid-area: frame; }
 .legend { grid-area: legend; }
 .touch-controls { grid-area: touch; }
 .scoreboard { grid-area: board; }
@@ -58,14 +58,21 @@
     color: #8a5a3a;
 }
 
-/* #game-frame fills the page width; #world is always 800x500 inside it and
-   game.js scales it down/up with transform: scale(...) */
+/* The shell only draws the chunky shadow. The frame clips to the rounded rect
+   and has no transform of its own: a transform on the same element as
+   overflow:hidden makes phones repaint every animal into one big bitmap.
+   #world stays 800x500; game.js sets zoom so that bitmap matches the screen. */
+.frame-shell {
+    width: 100%;
+    border-radius: 18px;
+    box-shadow: 0 4px 0 #f0dcc0;
+}
+
 #game-frame {
     position: relative;
     width: 100%;
     overflow: hidden;
     border-radius: 18px;
-    box-shadow: 0 4px 0 #f0dcc0;
 }
 
 #world {
@@ -74,9 +81,7 @@
     left: 0;
     width: 800px;
     height: 500px;
-    transform-origin: top left;
     background: url("/static/assets/kitchen-layers/cozy-kitchen-smooth.webp") 0 0 / 100% 100%;
-    overflow: hidden;
 }
 
 .hud-right {
@@ -237,6 +242,7 @@
     line-height: 40px;
     text-align: center;
     z-index: 4;
+    will-change: transform;
 }
 
 /* ----- Countdown / results overlay ----- */
@@ -332,7 +338,8 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
-    transition: transform 0.05s, box-shadow 0.05s;
+    /* Transform only. Animating box-shadow repaints the button every frame. */
+    transition: transform 0.05s;
 }
 
 /* game.js adds .pressed while a finger is down (:active is unreliable on phones) */
@@ -411,8 +418,8 @@
 }
 
 @keyframes power-ready {
-    0%, 100% { box-shadow: 0 5px 0 var(--edge), 0 0 0 0 rgba(155, 107, 255, 0.55); }
-    50%      { box-shadow: 0 5px 0 var(--edge), 0 0 0 9px rgba(155, 107, 255, 0); }
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.06); }
 }
 
 .touch-btn.power.ready.pressed {
@@ -646,6 +653,7 @@
         margin: 0 -16px;
         padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
         background: linear-gradient(rgba(255, 248, 236, 0), #fff8ec 22%);
+        isolation: isolate;
     }
 
     .ability-hud {
@@ -679,9 +687,8 @@
 .popup.mine {
     font-size: 38px;
     text-shadow:
-        3px 0 0 #5a2e12, -3px 0 0 #5a2e12, 0 3px 0 #5a2e12, 0 -3px 0 #5a2e12,
-        2px 2px 0 #5a2e12, -2px 2px 0 #5a2e12, 2px -2px 0 #5a2e12, -2px -2px 0 #5a2e12,
-        0 0 14px #ffd34d, 0 6px 0 rgba(0, 0, 0, 0.3);
+        2px 0 0 #5a2e12, -2px 0 0 #5a2e12, 0 2px 0 #5a2e12, 0 -2px 0 #5a2e12,
+        0 0 4px #ffd34d;
 }
 
 /* Other players' popups stay readable but don't steal the show */
@@ -745,20 +752,24 @@
     z-index: 3;
     pointer-events: none;
     clip-path: inset(106px 0 0 0);
+    /* Own layer, so moving animals don't repaint the table. */
+    transform: translateZ(0);
 }
 
 /* ----- Fried chicken sparkle + speed boost glow ----- */
+/* Static glow, plus a scale pulse. Animating drop-shadow repaints every frame. */
 .item.chicken img {
-    animation: sparkle 0.4s ease-in-out infinite alternate;
+    filter: drop-shadow(0 0 6px #ffd34d);
+    animation: sparkle 0.45s ease-in-out infinite alternate;
 }
 
 @keyframes sparkle {
-    from { filter: drop-shadow(0 0 4px #ffd34d) brightness(1); }
-    to   { filter: drop-shadow(0 0 12px #fff3a0) brightness(1.25); }
+    from { transform: scale(1); opacity: 0.9; }
+    to   { transform: scale(1.1); opacity: 1; }
 }
 
 .hamster.boosted .hamster-sprite {
-    filter: drop-shadow(0 0 8px #ffd34d) drop-shadow(0 0 3px #fff3a0);
+    filter: drop-shadow(0 0 6px #ffd34d);
 }
 
 /* Cheek pouch is open: a little puff, plus a badge for how many snacks are stored */
@@ -786,10 +797,10 @@
     display: none;
 }
 
-/* Bark slows you down. The outline stays visible even with the chicken glow. */
+/* Bark slows you down. A ring on the layer, so the outline moves with the pet
+   instead of repainting the kitchen around it. */
 .hamster.slowed {
-    outline: 2px dashed #7fb3ff;
-    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #7fb3ff;
 }
 
 /* Cat pounce: a short ghost of the sprite left behind */
@@ -881,10 +892,17 @@
     font-weight: 600;
 }
 
-#world.frenzy {
-    box-shadow:
-        inset 0 0 0 10px rgba(255, 70, 20, 0.55),
-        inset 0 0 70px rgba(255, 50, 10, 0.35);
+/* A flat edge tint. The old 70px inset blur was repainted with the whole kitchen. */
+#world.frenzy::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background:
+        linear-gradient(rgba(255, 60, 16, 0.28), transparent 16%),
+        linear-gradient(transparent 86%, rgba(255, 60, 16, 0.16));
+    box-shadow: inset 0 0 0 8px rgba(255, 70, 20, 0.5);
 }
 
 @keyframes banner-pop {
@@ -910,9 +928,7 @@
     z-index: 6;
     color: #fff6c9;
     text-shadow:
-        3px 0 0 #5a2e12, -3px 0 0 #5a2e12, 0 3px 0 #5a2e12, 0 -3px 0 #5a2e12,
-        2px 2px 0 #5a2e12, -2px 2px 0 #5a2e12, 2px -2px 0 #5a2e12, -2px -2px 0 #5a2e12,
-        0 6px 0 rgba(0, 0, 0, 0.3);
+        2px 0 0 #5a2e12, -2px 0 0 #5a2e12, 0 2px 0 #5a2e12, 0 -2px 0 #5a2e12;
     animation: float-up 1.3s ease-out forwards;
 }
 
@@ -920,7 +936,6 @@
     width: 0.95em;
     height: 0.95em;
     object-fit: contain;
-    filter: drop-shadow(0 2px 0 #5a2e12);
 }
 
 .popup.mid {
@@ -949,7 +964,7 @@
 }
 
 /* ----- Screen shake (grandpa arriving, fainting) ----- */
-#game-frame.shake {
+.frame-shell.shake {
     animation: shake 0.4s ease-in-out;
 }
 
@@ -1132,12 +1147,11 @@
     pointer-events: none;
     border-radius: 50%;
     border: 6px solid #ffd34d;
-    box-shadow: 0 0 18px #ffb703, inset 0 0 12px #ffb703;
     animation: jackpot-ring 0.85s ease-out forwards;
 }
 
 @keyframes jackpot-ring {
-    to { transform: scale(9); opacity: 0; border-width: 1px; }
+    to { transform: scale(9); opacity: 0; }
 }
 
 /* A shiny gold coin. --dx/--dy (set by game.js) aim each one; then it falls. */
@@ -1151,7 +1165,6 @@
     border-radius: 50%;
     border: 2px solid #b5770d;
     background: radial-gradient(circle at 35% 30%, #fff8cf 0 16%, #ffd34d 18% 56%, #e8a317 58%);
-    box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.3);
     animation: coin-burst var(--t, 1.1s) cubic-bezier(0.2, 0.7, 0.4, 1) forwards;
 }
 
@@ -1165,9 +1178,9 @@
 }
 
 @keyframes coin-burst {
-    0%   { transform: translate(0, 0) scale(0.3) rotateY(0deg); opacity: 1; }
-    45%  { transform: translate(var(--dx), var(--dy)) scale(1) rotateY(360deg); opacity: 1; }
-    100% { transform: translate(calc(var(--dx) * 1.25), calc(var(--dy) + 190px)) scale(0.85) rotateY(720deg); opacity: 0; }
+    0%   { transform: translate(0, 0) scale(0.3) rotate(0deg); opacity: 1; }
+    45%  { transform: translate(var(--dx), var(--dy)) scale(1) rotate(180deg); opacity: 1; }
+    100% { transform: translate(calc(var(--dx) * 1.25), calc(var(--dy) + 190px)) scale(0.85) rotate(360deg); opacity: 0; }
 }
 
 .popup.jackpot {
@@ -1199,14 +1212,32 @@
     100% { transform: translate(-50%, -80px) scale(0.95); opacity: 0; }
 }
 
-/* The winner glows gold for a moment (filter only: transform moves the animal) */
-.hamster.jackpot {
-    animation: jackpot-glow 1.8s ease-out;
+/* Gold bloom behind the winner. Filter animations repaint the pet every frame,
+   and a transform animation would fight the one that moves it. */
+.hamster.jackpot::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+    z-index: -1;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 211, 77, 0.9), rgba(255, 211, 77, 0) 70%);
+    animation: jackpot-glow 1.8s ease-out forwards;
 }
 
 @keyframes jackpot-glow {
-    0%, 60% { filter: drop-shadow(0 0 10px #ffd34d) drop-shadow(0 0 22px #ffb703); }
-    100%    { filter: none; }
+    0%   { opacity: 0; transform: scale(0.6); }
+    25%  { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.35); }
+}
+
+/* Phones: the spinning conic-gradient rays are a full-size masked paint. */
+@media (hover: none), (pointer: coarse) {
+    .jackpot-rays {
+        background: radial-gradient(circle, rgba(255, 214, 90, 0.5), rgba(255, 214, 90, 0) 68%);
+        -webkit-mask-image: none;
+        mask-image: none;
+    }
 }
 
 
@@ -1226,7 +1257,7 @@
         column-gap: 12px;
     }
 
-    #game-frame {
+    .frame-shell {
         justify-self: center;
         max-width: calc((100vh - 64px) * 1.6);
         max-width: calc((100svh - 64px) * 1.6);

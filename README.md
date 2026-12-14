@@ -348,7 +348,7 @@ Tick things off as you go so we can keep track.
 - [x] Grandpa's visit once per round, plus the fried-chicken speed boost
 - [x] Bots (0–3, easy / normal / hard). They fill empty slots, give the combo up if a human takes it, and don't keep a match going after the last human leaves
 - [x] Real art in `static/assets/`: kitchen layers, item sprites, idle / catch / flinch / faint poses for every animal and color, and Grandpa's blink frames
-- [x] Sound and polish: Cheek Pouch, Pounce, and Bark play `hamster_pouch.mp3`, `cat_pounce.mp3`, and `dog_bark.mp3` when those files are present (otherwise the synthesized beep). Jump, bounce, catches, and the rest are synthesized. `kitchen_theme.mp3` has a mute button. Also popups, banners, screen shake, dash trail, bark ring, confetti, and the podium
+- [x] Sound and polish: Cheek Pouch, Pounce, and Bark play `hamster_pouch.mp3`, `cat_pounce.mp3`, and `dog_bark.mp3` when those files are present (otherwise the synthesized beep). Pounce also plays `cat_dash.mp3` with the meow. Jump, bounce, catches, and the rest are synthesized. `kitchen_theme.mp3` has a mute button. Also popups, banners, screen shake, dash trail, bark ring, confetti, and the podium
 - [x] Players who leave mid-game: an 8-second grace period (so the hop from lobby to the game page doesn't kick anyone), then they're removed, the room gets a "left the game" notice, and the match is abandoned with nothing saved if no humans are left
 - [ ] Keep playtesting and tweak the numbers at the top of `game/rooms.py` if a match feels off
 

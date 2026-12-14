@@ -39,7 +39,9 @@
     </div>
     <p id="leave-notice" class="leave-notice" hidden></p>
 
-    <!-- The world is always 800x500 inside; game.js scales it to fit the screen -->
+    <!-- The world is always 800x500 inside; game.js zooms it to fit the screen.
+         The shadow sits on the shell so the clipped frame itself has no paint effect. -->
+    <div class="frame-shell">
     <div id="game-frame">
         <div id="world">
             <!-- Layers, back to front: kitchen (background), grandpa, table (foreground),
@@ -50,6 +52,7 @@
             <div id="overlay" class="overlay"></div>
             <audio id="bgm" src="{{ url_for('static', filename='assets/music/kitchen_theme.mp3') }}" loop></audio>
         </div>
+    </div>
     </div>
 
     <!-- What every item is worth. Built from ITEM_TYPES in game/rooms.py, so it
