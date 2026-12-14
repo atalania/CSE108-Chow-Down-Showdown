@@ -682,7 +682,7 @@ function handleEvents(events, hamsters) {
         //Added for debuffs    
         } else if (e.type === "intensity") {
             if (e.info) {
-                showBanner(e.info.icon + " " + e.info.name + "! " + e.info.description, "debuff", 3200);
+                showBanner(e.info.icon + " " + e.info.name + "!\n" + e.info.description, "debuff", 3200);
                 playSound("slowed");
             } 
         } else if (e.type === "chicken_dropped") {
@@ -776,7 +776,15 @@ function popup(x, text, extraClass) {
 
 const banner = document.getElementById("banner");
 function showBanner(text, extraClass, ms) {
-    banner.textContent = text;   // textContent, because usernames can be in it (XSS)
+    // Spans, not innerHTML: usernames can land in a banner.
+    // A line after the first is the smaller detail (debuff descriptions).
+    banner.replaceChildren();
+    String(text).split("\n").forEach((line, i) => {
+        const span = document.createElement("span");
+        if (i > 0) span.className = "banner-detail";
+        span.textContent = line;
+        banner.appendChild(span);
+    });
     banner.className = "banner show " + (extraClass || "");
     clearTimeout(banner._timer);
     banner._timer = setTimeout(hideBanner, ms);

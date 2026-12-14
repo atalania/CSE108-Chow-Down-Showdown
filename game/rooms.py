@@ -643,9 +643,11 @@ class Room:
 
         # Frenzy is only the second half of the final round
         self.frenzy = False
-        # Round intensity (game/intensity.py), picked at the start of each round
+        # Round intensity (game/intensity.py), picked at the start of each round.
+        # used_debuffs keeps a 5-round match from repeating the same one.
         self.tier = "base"
         self.debuff = None
+        self.used_debuffs = set()
 
     # ---------- Lobby ----------
     def human_count(self):
@@ -814,12 +816,13 @@ class Room:
                 "is_bot": h.is_bot,
                 "connected": h.connected,
             } for h in self.players.values()],
-            "settings": self.settings,
+            "settings": dict(self.settings),
         }
 
     # ---------- Match flow ----------
     def start_match(self, now):
         self.started_at = utcnow()
+        self.used_debuffs = set()
         # Seats held for the rematch trip are done with. Anyone still away is
         # handled by the normal grace period in _drop_leavers from here on.
         self.holding_seats = set()
@@ -853,8 +856,9 @@ class Room:
         self.chicken_dropped = False
         self.frenzy = False
         #Added for round-based intensity
-        self.tier = "base"         
-        self.debuff = None 
+        self.tier = "base"
+        self.debuff = None
+        self.used_debuffs = set()
         self.holding_seats = set()
         self.rematch_requests = set()
         self.former_host_name = None
@@ -1162,7 +1166,9 @@ class Room:
     # ---------- Round intensity  ----------
     def _start_round_intensity(self):
         self.tier = get_tier(self.round_number, self.settings["rounds"])
-        self.debuff = roll_debuff(self.tier)
+        self.debuff = roll_debuff(self.tier, self.used_debuffs)
+        if self.debuff is not None:
+            self.used_debuffs.add(self.debuff)
         for h in self.players.values():
             h.debuff = self.debuff
         if self.tier != "base":
