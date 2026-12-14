@@ -18,6 +18,8 @@ const socket = io({
 const ITEM_SIZE = 40;
 const HAMSTER_HEIGHT = 50;
 const FLOOR_Y = 440;
+// Phones and tablets. Desktops keep the fuller celebrations.
+const TOUCH_UI = window.matchMedia("(hover: none), (pointer: coarse)").matches;
 
 const world = document.getElementById("world");
 const overlay = document.getElementById("overlay");
@@ -123,6 +125,10 @@ socket.on("state", (state) => {
     if (legendEl) legendEl.classList.toggle("frenzy", Boolean(state.frenzy));
 });
 
+let liveTrails = 0;
+const TRAIL_GAP = TOUCH_UI ? 100 : 50;
+const TRAIL_CAP = TOUCH_UI ? 3 : 8;
+
 function drawHamsters(hamsters) {
     const seen = new Set();
     const now = performance.now();
@@ -162,18 +168,29 @@ function drawHamsters(hamsters) {
             badge.hidden = true;
         }
 
-        // A fading copy of the cat, left where it is this frame. Next frame the cat
-        // has moved on, so these pile up into a short trail.
-        if (h.dashing && el._placed) {
-            const ghost = img.cloneNode();
-            ghost.className = "dash-trail";
-            ghost.style.left = el._left + "px";
-            ghost.style.top = el._top + "px";
-            ghost.style.width = el._w + "px";
-            ghost.style.height = el._h + "px";
-            world.appendChild(ghost);
-            ghost.addEventListener("animationend", () => ghost.remove());
-            setTimeout(() => ghost.remove(), 400);
+        // A fading copy of the cat, left where it is. Throttled: a new 256px
+        // sprite on every server tick piles up faster than a phone can fade them.
+        if (h.dashing && el._placed && liveTrails < TRAIL_CAP) {
+            const trailNow = performance.now();
+            if (!el._trailAt || trailNow - el._trailAt >= TRAIL_GAP) {
+                el._trailAt = trailNow;
+                liveTrails += 1;
+                const ghost = img.cloneNode();
+                ghost.className = "dash-trail";
+                ghost.style.left = el._left + "px";
+                ghost.style.top = el._top + "px";
+                ghost.style.width = el._w + "px";
+                ghost.style.height = el._h + "px";
+                world.appendChild(ghost);
+                const dropTrail = () => {
+                    if (ghost._gone) return;
+                    ghost._gone = true;
+                    liveTrails -= 1;
+                    ghost.remove();
+                };
+                ghost.addEventListener("animationend", dropTrail);
+                setTimeout(dropTrail, 400);
+            }
         }
     });
     removeMissing(hamsterEls, seen);
@@ -280,8 +297,12 @@ function noteItemMotion(item, now) {
 }
 
 function placeItem(el, track) {
-    el.style.transform = "translate(" + (track.shownX - ITEM_SIZE / 2) + "px, " +
-        (track.shownY - ITEM_SIZE / 2) + "px)";
+    const x = Math.round(track.shownX - ITEM_SIZE / 2);
+    const y = Math.round(track.shownY - ITEM_SIZE / 2);
+    if (el._tx === x && el._ty === y) return;
+    el._tx = x;
+    el._ty = y;
+    el.style.transform = "translate(" + x + "px," + y + "px)";
 }
 
 // ITEM_FILES (item type -> picture name in static/assets/items/) comes from
@@ -591,7 +612,9 @@ let grandpaTrack = null;     // last server x, speed, and where he's drawn
 // the rise/wobble animations, which use "transform".
 const CAN_TRANSLATE = "translate" in grandpaEl.style;
 function placeGrandpa(x) {
-    const left = x - GRANDPA_WIDTH / 2;
+    const left = Math.round(x - GRANDPA_WIDTH / 2);
+    if (grandpaEl._left === left) return;
+    grandpaEl._left = left;
     if (CAN_TRANSLATE) {
         grandpaEl.style.translate = left + "px 0";
     } else {
@@ -744,6 +767,7 @@ function handleEvents(events, hamsters) {
 
         } else if (e.type === "pounce") {
             playSound("pounce");
+            playSound("dash");
 
         } else if (e.type === "bark") {
             popup(e.x, "BARK!", "big");
@@ -850,9 +874,9 @@ function chickenJackpot(x, id, points, isMe) {
     flash.style.top = "";
     spawnEffect("jackpot-rays", x, y);
     spawnEffect("jackpot-ring", x, y);
-    spawnEffect("jackpot-ring", x, y, { "animation-delay": "0.18s" });
+    if (!TOUCH_UI) spawnEffect("jackpot-ring", x, y, { "animation-delay": "0.18s" });
 
-    const coins = isMe ? 20 : 12;
+    const coins = TOUCH_UI ? (isMe ? 8 : 5) : (isMe ? 20 : 12);
     for (let i = 0; i < coins; i++) {
         // Spray upward in a fan, then gravity takes over (see coin-burst in game.css)
         const angle = (-165 + 150 * Math.random()) * Math.PI / 180;
@@ -864,7 +888,8 @@ function chickenJackpot(x, id, points, isMe) {
             "animation-delay": (0.12 * Math.random()).toFixed(2) + "s",
         });
     }
-    for (let i = 0; i < 8; i++) {
+    const sparks = TOUCH_UI ? 0 : 8;
+    for (let i = 0; i < sparks; i++) {
         const angle = (-170 + 160 * Math.random()) * Math.PI / 180;
         const distance = 60 + 120 * Math.random();
         const sparkle = spawnEffect("coin sparkle", x, y - 20, {
@@ -914,7 +939,7 @@ function hideBanner() {
 }
 
 function shake() {
-    restartClass(document.getElementById("game-frame"), "shake");
+    restartClass(document.querySelector(".frame-shell"), "shake");
 }
 
 // ---------- Podium ending ----------
@@ -961,7 +986,8 @@ function podiumHtml(standings) {
 const CONFETTI_COLORS = ["#ffd34d", "#f29f4b", "#ff6b9a", "#7fd1ae", "#7fb3ff", "#ffffff"];
 
 function confetti(count) {
-    for (let i = 0; i < count; i++) {
+    const pieces = TOUCH_UI ? Math.max(8, Math.round(count * 0.35)) : count;
+    for (let i = 0; i < pieces; i++) {
         const piece = document.createElement("div");
         piece.className = "confetti";
         piece.style.left = Math.random() * WORLD_WIDTH + "px";
@@ -977,7 +1003,7 @@ function confetti(count) {
 
 // ---------- Sound effects ----------
 // Made with the browser's Web Audio API, so there are no sound files to load
-// (except the three ability sounds in SOUND_FILES).
+// (except the ability sounds in SOUND_FILES).
 // Each sound is a few short notes: [frequency in Hz, start time, length, wave type].
 const SOUNDS = {
     tick:       [[660, 0, 0.08, "square"]],
@@ -996,6 +1022,7 @@ const SOUNDS = {
     pouch_open: [[494, 0, 0.08, "sine"], [659, 0.09, 0.14, "sine"]],
     pouch_bank: [[784, 0, 0.08, "triangle"], [988, 0.09, 0.08, "triangle"], [1175, 0.18, 0.18, "triangle"]],
     pounce:     [[220, 0, 0.06, "triangle", 880], [440, 0.06, 0.12, "sine"]],
+    dash:       [[700, 0, 0.07, "triangle", 180], [280, 0.04, 0.09, "sine", 90]],
     bark:       [[180, 0, 0.1, "square"], [120, 0.08, 0.16, "triangle"], [90, 0.18, 0.14, "square"]],
     slowed:     [[392, 0, 0.16, "sine", 196]],
     jump:       [[300, 0, 0.14, "sine", 700]],
@@ -1052,7 +1079,8 @@ const SOUND_FNS = {
     },
     // +10 golden seed: a pachinko payout, coins rattling out, then a bright chord
     payout(ctx, t) {
-        for (let i = 0; i < 10; i++) {
+        const rattles = TOUCH_UI ? 5 : 10;
+        for (let i = 0; i < rattles; i++) {
             coinPing(ctx, t + i * 0.05 + Math.random() * 0.02, 2100 + Math.random() * 1000, 0.07);
         }
         [1319, 1661, 1976, 2637].forEach((pitch) => tone(ctx, t + 0.55, pitch, 0.5, "triangle", 0.04));
@@ -1061,7 +1089,8 @@ const SOUND_FNS = {
     jackpot(ctx, t) {
         [523, 659, 784, 1047].forEach((pitch, i) => tone(ctx, t + i * 0.08, pitch, 0.12, "square", 0.05));
         tone(ctx, t + 0.32, 1319, 0.5, "square", 0.05);
-        for (let i = 0; i < 28; i++) {
+        const drops = TOUCH_UI ? 8 : 28;
+        for (let i = 0; i < drops; i++) {
             const at = t + 0.1 + i * 0.05 + Math.random() * 0.03;
             coinPing(ctx, at, 1900 + Math.random() * 1500, 0.06);
         }
@@ -1138,6 +1167,7 @@ function sfxOut(ctx) {
 const SOUND_FILES = {
     pouch_open: "/static/assets/sounds/hamster_pouch.mp3",   // hamster's Cheek Pouch
     pounce:     "/static/assets/sounds/cat_pounce.mp3",      // cat's Pounce (e.g. a meow)
+    dash:       "/static/assets/sounds/cat_dash.mp3",        // whoosh played with the meow
     bark:       "/static/assets/sounds/dog_bark.mp3",        // dog's Bark
 };
 const SOUND_FILE_VOLUME = 0.5;   // 0 = silent, 1 = full volume
@@ -1521,8 +1551,8 @@ function placeHamster(el, pose) {
     const width = pose.width;
     const body = 50 + (width - 60) * 0.3;
     const lift = pose.height > 0.5 ? pose.height : 0;
-    const left = pose.x - width / 2;
-    const top = FLOOR_Y + 25 - body - lift;
+    const left = Math.round(pose.x - width / 2);
+    const top = Math.round(FLOOR_Y + 25 - body - lift);
     // Width and height do need a layout, but they only change when the animal grows.
     if (el._w !== width) {
         el._w = width;
@@ -1530,9 +1560,13 @@ function placeHamster(el, pose) {
         el.style.width = width + "px";
         el.style.height = body + "px";
     }
-    el.style.transform = "translate(" + left + "px, " + top + "px)";
-    el._left = left;
-    el._top = top;
+    // Skip the write when the rounded pixel didn't move. Phones choke on a
+    // style change for every animal, every frame, even when nothing changed.
+    if (el._left !== left || el._top !== top) {
+        el._left = left;
+        el._top = top;
+        el.style.transform = "translate(" + left + "px," + top + "px)";
+    }
     el._placed = true;
     const airborne = lift > 0;
     if (el._airborne !== airborne) {
@@ -1544,29 +1578,30 @@ function placeHamster(el, pose) {
 let lastRender = performance.now();
 
 function renderHamsters(now, dt) {
-    Object.keys(hamsterEls).forEach((id) => {
+    for (const id in hamsterEls) {
         const el = hamsterEls[id];
-        if (!el) return;
-        let pose = Number(id) === MY_USER_ID
+        if (!el) continue;
+        const numId = +id;
+        let pose = numId === MY_USER_ID
             ? poseForSelf(now, dt)
-            : sampleMotion(Number(id), now - INTERP_DELAY);
-        if (pose && Number(id) !== MY_USER_ID) pose = presentOther(Number(id), pose, dt);
+            : sampleMotion(numId, now - INTERP_DELAY);
+        if (pose && numId !== MY_USER_ID) pose = presentOther(numId, pose, dt);
         if (pose) placeHamster(el, pose);
-    });
+    }
 }
 
 function renderFalling(now, dt) {
-    Object.keys(itemEls).forEach((id) => {
+    for (const id in itemEls) {
         const el = itemEls[id];
         const track = itemTrack[id];
-        if (!el || !track) return;
+        if (!el || !track) continue;
         const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - track.updated) / 1000));
         track.errX = glide(track.errX, 0, dt, 18);
         track.errY = glide(track.errY, 0, dt, 18);
         track.shownX = track.x + track.vx * elapsed + track.errX;
         track.shownY = track.y + track.vy * elapsed + track.errY;
         placeItem(el, track);
-    });
+    }
 }
 
 function renderGrandpa(now, dt) {
@@ -1708,7 +1743,15 @@ abilityBtn.addEventListener("pointerdown", (e) => {
 function fitWorld() {
     const frame = document.getElementById("game-frame");
     const scale = frame.clientWidth / WORLD_WIDTH;
-    world.style.transform = "scale(" + scale + ")";
+    // zoom changes the layout size, so phones rasterize the 800x500 kitchen at
+    // the size it actually appears. transform:scale left a full-size bitmap
+    // and only shrunk it afterwards.
+    if ("zoom" in world.style) {
+        world.style.zoom = String(scale);
+        world.style.transform = "";
+    } else {
+        world.style.transform = "scale(" + scale + ")";
+    }
     frame.style.height = (WORLD_HEIGHT * scale) + "px";
 }
 window.addEventListener("resize", fitWorld);
