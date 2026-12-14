@@ -81,6 +81,7 @@
     left: 0;
     width: 800px;
     height: 500px;
+    transform-origin: top left;
     background: url("/static/assets/kitchen-layers/cozy-kitchen-smooth.webp") 0 0 / 100% 100%;
 }
 
