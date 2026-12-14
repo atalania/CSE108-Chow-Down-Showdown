@@ -50,7 +50,11 @@ socket.on("disconnect", () => {
     if (gameStatus === "over") return;
     reconnecting = true;
     selfSnap = null;
-    showReconnect(true);
+    // Socket.IO runs this listener and only then schedules the reconnect.
+    // A throw here leaves the animal frozen until the grace period removes it.
+    try {
+        showReconnect(true);
+    } catch (error) { /* the notice is optional; the reconnect is not */ }
 });
 
 socket.on("game_joined", () => {
@@ -599,7 +603,10 @@ function showReconnect(on) {
         note = document.createElement("p");
         note.id = "reconnect-notice";
         note.className = "leave-notice";
-        document.querySelector(".game-layout").insertBefore(note, document.getElementById("game-frame"));
+        // game-frame sits inside frame-shell, so it is not a child of the layout.
+        // insertBefore would throw, and that throw cancels the reconnect above.
+        const layout = document.querySelector(".game-layout");
+        layout.insertBefore(note, layout.querySelector(".frame-shell"));
     }
     note.hidden = !on;
     note.textContent = "Reconnecting… you'll get your animal back";
