@@ -2,7 +2,7 @@
 from flask import Blueprint, render_template, redirect, url_for, flash
 from flask_login import login_required, current_user
 
-from game.rooms import rooms, WORLD_WIDTH, WORLD_HEIGHT
+from game.rooms import rooms, WORLD_WIDTH, WORLD_HEIGHT, ITEM_ART, item_legend
 
 game_bp = Blueprint("game", __name__)
 
@@ -19,4 +19,5 @@ def play(code):
         # was refreshed). There's no match to show, so go to that lobby instead.
         return redirect(url_for("pages.lobby", room=room.code))
     return render_template("game.html", code=room.code,
-                           world_width=WORLD_WIDTH, world_height=WORLD_HEIGHT)
+                           world_width=WORLD_WIDTH, world_height=WORLD_HEIGHT,
+                           item_art=ITEM_ART, legend=item_legend())

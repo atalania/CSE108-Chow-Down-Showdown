@@ -71,3 +71,28 @@ def roll_debuff(tier_name, used=()):
     if not pool:
         pool = list(DEBUFFS)
     return random.choice(pool)
+
+
+# ---------- Debuff showcase (an optional bonus round at the very end) ----------
+# The host can tick "Debuff showcase round" in the lobby. That adds one extra
+# round after the normal ones, always SHOWCASE_SECONDS long, where every debuff
+# takes a turn in this order, one at a time, each with its own banner.
+# Food falls like a "hard" round so there's plenty to catch while it plays.
+SHOWCASE_SECONDS = 20
+SHOWCASE_ORDER = [
+    "full_bellies",   # easy to see: everyone slows down
+    "topsy_turvy",    # the funny one
+    "butter_floor",
+    "tiny_mouths",
+    "sleepy_pets",    # before Sticky Paws, so powers still work and show the long recharge
+    "sticky_paws",
+]
+TIERS["showcase"] = {"speed": 1.2, "gap": 0.85, "bad": 1.5, "debuff": True, "frenzy_at": 1.0}
+
+
+def showcase_step(elapsed, length):
+    """Which debuff (0 to 5) is on, this many seconds into a showcase round."""
+    if length <= 0:
+        return 0
+    per_debuff = length / len(SHOWCASE_ORDER)
+    return max(0, min(len(SHOWCASE_ORDER) - 1, int(elapsed / per_debuff)))

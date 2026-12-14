@@ -19,7 +19,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
   - **Hamster — Cheek Pouch:** store up to 3 good catches, then bank them with a bonus point each. You move slower while the pouch is open.
   - **Cat — Pounce:** a short dash with a wider catch zone. Chubbier cats don't dash as far, and you can't move for a moment after you land.
   - **Dog — Bark:** slows nearby animals (never a full freeze) and tugs falling snacks closer. The bark is a bit wider when only two animals are in the match.
-- **Once per round, Grandpa zips along the table** and drops a piece of fried chicken. It scores like a golden seed and gives a short speed boost. If nobody catches it, it just hits the floor.
+- **Once per round, Grandpa zips along the table** and drops a piece of fried chicken. It is worth 15 points and gives a short speed boost. If nobody catches it, it just hits the floor.
 - The host can add **0–3 bots** (easy, normal, or hard) for practice. A human can take a bot's spot. Starting alone is allowed. If every human leaves, the match ends and nothing is saved.
 - The highest total score at the end wins. A podium, confetti, and the standings show up on the game page. Your best single-round score is saved as your **personal record**. Bots are on the podium, but only humans are written to the database.
 
@@ -236,7 +236,7 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `join_room` | "Join" clicked | `code` |
 | `leave_room` | "Leave" clicked | nothing |
 | `select_character` | A player picks or locks in an animal | `animal` (`hamster`, `cat`, or `dog`), `color` (`brown`, `golden`, `white`, `gray`, `black`, or `ginger`), `confirm` (`true` locks the pair, `false` is still choosing) |
-| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`) |
+| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`), `showcase_round` (`true` adds a 20-second bonus round at the end where every debuff takes a turn) |
 | `start_game` | Host clicks "Start" | nothing |
 
 **The server sends back:**

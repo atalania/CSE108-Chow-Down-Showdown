@@ -13,7 +13,8 @@ import threading
 
 from models import ANIMALS, HAMSTER_COLORS, utcnow
 from game.intensity import (TIERS, DEBUFFS, FULL_BELLIES_SPEED, TINY_MOUTHS_REACH,
-                            SLEEPY_COOLDOWN_MULT, BUTTER_GRIP, get_tier, roll_debuff)
+                            SLEEPY_COOLDOWN_MULT, BUTTER_GRIP, get_tier, roll_debuff,
+                            SHOWCASE_SECONDS, SHOWCASE_ORDER, showcase_step)
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -57,7 +58,7 @@ GRANDPA_VISIT_SECONDS = 5  # how long he stays (shorter if the round is very sho
 GRANDPA_SPEED = 380        # how fast he zips left and right
 GRANDPA_MARGIN = 70        # keep him this far from the side walls
 
-# Grandpa's fried chicken: points like a golden seed, plus a speed boost
+# Grandpa's fried chicken: 15 points, plus a speed boost
 BOOST_SECONDS = 4
 BOOST_MULTIPLIER = 1.5
 
@@ -73,7 +74,7 @@ FRENZY_SPAWN_MULT = 0.75    # slightly more food (shorter gap between spawns)
 POUCH_COOLDOWN = 8
 POUCH_OPEN_SECONDS = 4
 POUCH_MAX_STORED = 3
-POUCH_BONUS_POINTS = 1          # extra point per stored item when the pouch closes
+POUCH_BONUS_MIN = 2             # half the snack's value, but never less than this
 POUCH_SPEED_PENALTY = 0.10      # -10% move speed per stored item while the pouch is open
 
 # Cat "Pounce": a short dash. Chubbier cats don't jump as far.
@@ -96,7 +97,7 @@ BARK_LOCK = 0.3                 # the dog can't move for this long after barking
 # Shown in the HUD. cooldown must match the constants above.
 ABILITIES = {
     "hamster": {"name": "Cheek Pouch", "icon": "👛", "cooldown": POUCH_COOLDOWN},
-    "cat": {"name": "Pounce", "icon": "💨", "cooldown": POUNCE_COOLDOWN},
+    "cat": {"name": "Pounce", "icon": "🐾", "cooldown": POUNCE_COOLDOWN},
     "dog": {"name": "Bark", "icon": "📣", "cooldown": BARK_COOLDOWN},
 }
 
@@ -131,8 +132,53 @@ ITEM_TYPES = {
     "fork":        {"points": 0,  "bad": True,  "weight": 8},
     "pepper":      {"points": 0,  "bad": True,  "weight": 6},
     "slipper":     {"points": 0,  "bad": True,  "weight": 5},
-    "chicken":     {"points": 10, "bad": False, "weight": 0},   # only grandpa drops this
+    "chicken":     {"points": 15, "bad": False, "weight": 0},   # only grandpa drops this
 }
+
+
+def pouch_bonus(item_type):
+    """Extra points when a stored snack is banked.
+
+    Half the snack's normal value, and at least POUCH_BONUS_MIN. Uses the base
+    value, so a frenzy that already doubled the stored points doesn't double this too.
+    """
+    value = ITEM_TYPES[item_type]["points"]
+    return max(POUCH_BONUS_MIN, value // 2)
+
+
+# Picture file for each item in static/assets/items/ (the names don't match the types).
+ITEM_ART = {
+    "seed": "sunflower_seed",
+    "golden_seed": "golden_sunflower_seed",
+    "pepper": "chili_pepper",
+    "cheese": "cheese",
+    "carrot": "carrot",
+    "fork": "fork",
+    "slipper": "slipper",
+    "chicken": "golden_fried_chicken",
+}
+
+
+def item_legend():
+    """What the in-game legend shows, built from ITEM_TYPES so it always matches the rules."""
+    names = {
+        "seed": "Seed", "cheese": "Cheese", "carrot": "Carrot", "golden_seed": "Golden seed",
+        "chicken": "Grandpa's chicken", "fork": "Fork", "pepper": "Hot pepper", "slipper": "Slipper",
+    }
+    good = sorted((t for t, info in ITEM_TYPES.items() if not info["bad"] and t != "chicken"),
+                  key=lambda t: ITEM_TYPES[t]["points"])
+    rows = [{"type": t, "name": names.get(t, t), "art": ITEM_ART[t], "bad": False,
+             "value": "+" + str(ITEM_TYPES[t]["points"]), "note": ""} for t in good]
+    rows.append({"type": "chicken", "name": names["chicken"], "art": ITEM_ART["chicken"],
+                 "bad": False, "value": "+" + str(ITEM_TYPES["chicken"]["points"]),
+                 "note": "+ speed boost"})
+    rows += [{"type": t, "name": names.get(t, t), "art": ITEM_ART[t], "bad": True,
+              "value": "-1", "note": ""}
+             for t, info in ITEM_TYPES.items() if info["bad"]]
+    return {"rows": rows, "hearts": START_HEARTS, "faint_penalty": FAINT_PENALTY,
+            "frenzy_mult": FRENZY_POINT_MULT}
+
+
 # Worked out once here, instead of on every spawn
 SPAWN_NAMES = list(ITEM_TYPES)
 SPAWN_WEIGHTS = [ITEM_TYPES[name]["weight"] for name in SPAWN_NAMES]
@@ -158,6 +204,8 @@ DEFAULT_SETTINGS = {
     "faint_seconds": FAINT_SECONDS,
     "bots": 0,
     "bot_difficulty": "normal",
+    # A bonus round after the last one where every debuff takes a turn (game/intensity.py)
+    "showcase_round": False,
 }
 
 # ---------- All the rooms that exist right now ----------
@@ -430,8 +478,8 @@ class Hamster:
             self.pouch_open_until = 0
             return 0, 0
         points = 0
-        for _item_type, caught_points in self.stored:
-            points += caught_points + POUCH_BONUS_POINTS
+        for item_type, caught_points in self.stored:
+            points += caught_points + pouch_bonus(item_type)
         count = len(self.stored)
         self.stored = []
         self.pouch_open_until = 0
@@ -648,6 +696,7 @@ class Room:
         self.tier = "base"
         self.debuff = None
         self.used_debuffs = set()
+        self.showcase_index = None
 
     # ---------- Lobby ----------
     def human_count(self):
@@ -786,6 +835,10 @@ class Room:
             if value not in BOT_DIFFICULTIES:
                 return "Bot difficulty must be easy, normal, or hard."
             updates["bot_difficulty"] = value
+        if "showcase_round" in data:
+            if not isinstance(data["showcase_round"], bool):
+                return "Those settings don't look right."
+            updates["showcase_round"] = data["showcase_round"]
 
         new_settings = dict(self.settings)
         new_settings.update(updates)
@@ -859,6 +912,7 @@ class Room:
         self.tier = "base"
         self.debuff = None
         self.used_debuffs = set()
+        self.showcase_index = None
         self.holding_seats = set()
         self.rematch_requests = set()
         self.former_host_name = None
@@ -933,14 +987,15 @@ class Room:
             if now >= self.phase_ends_at:
                 self.status = "playing"
                 self.round_started_at = now
-                self.phase_ends_at = now + self.settings["round_seconds"]
+                self.phase_ends_at = now + self.round_length()
                 self.items = []
                 self.next_spawn_at = now + 0.5
                 self._plan_grandpa(now)
-                self._start_round_intensity()
+                self._start_round_intensity(now)
 
         elif self.status == "playing":
             self._bank_pouches(now)
+            self._update_showcase(now)
             self._update_bots(now)
             for h in self.players.values():
                 h.update(dt, now)
@@ -962,7 +1017,7 @@ class Room:
                     h.total_score += h.round_score
                     h.best_round_score = max(h.best_round_score, h.round_score)
                     h.round_score = 0   # it's in total_score now (stops the scoreboard counting it twice)
-                if self.round_number >= self.settings["rounds"]:
+                if self.round_number >= self.total_rounds():
                     self.status = "over"
                     return "game_over"
                 self.status = "round_break"
@@ -982,7 +1037,7 @@ class Room:
         if now < self.next_spawn_at:
             return
         # The round gets harder as time goes on: faster items, more often
-        progress = min(1.0, (now - self.round_started_at) / self.settings["round_seconds"])
+        progress = min(1.0, (now - self.round_started_at) / self.round_length())
         # Scale the cached weights for this round's tier. Don't rebuild or mutate SPAWN_WEIGHTS.
         tier = TIERS[self.tier]
         weights = [
@@ -1019,6 +1074,7 @@ class Room:
                     catcher.get_hit(now, self.settings["faint_seconds"])
                     self.events.append({
                         "type": "hit", "id": catcher.user_id, "x": round(catcher.x, 1),
+                        "item": item.type,
                         "fainted": catcher.is_fainted(now),
                         "lost": score_before - catcher.round_score,
                     })
@@ -1028,7 +1084,9 @@ class Room:
                         "item": item.type, "stored": len(catcher.stored),
                     })
                     if item.type == "chicken":
-                        self.events.append({"type": "chicken_caught",
+                        self.events.append({"type": "chicken_caught", "id": catcher.user_id,
+                                            "x": round(catcher.x, 1),
+                                            "points": self._points_for(item.type),
                                             "username": catcher.username})
                 else:
                     points = self._points_for(item.type)
@@ -1038,7 +1096,9 @@ class Room:
                         "item": item.type, "points": points,
                     })
                     if item.type == "chicken":
-                        self.events.append({"type": "chicken_caught",
+                        self.events.append({"type": "chicken_caught", "id": catcher.user_id,
+                                            "x": round(catcher.x, 1),
+                                            "points": self._points_for(item.type),
                                             "username": catcher.username})
                 continue  # item is gone
 
@@ -1126,7 +1186,7 @@ class Room:
     # ---------- Grandpa ----------
     def _plan_grandpa(self, now):
         # Pick a random moment in the middle of the round for his visit
-        length = self.settings["round_seconds"]
+        length = self.round_length()
         visit = min(GRANDPA_VISIT_SECONDS, length * 0.4)
         earliest = length * 0.25
         latest = max(earliest, length - visit - 3)   # leave time for the chicken to land
@@ -1164,21 +1224,67 @@ class Room:
             self.events.append({"type": "chicken_dropped"})
 
     # ---------- Round intensity  ----------
-    def _start_round_intensity(self):
+    def total_rounds(self):
+        """Rounds in this match, counting the bonus debuff showcase round if it's on."""
+        return self.settings["rounds"] + (1 if self.settings.get("showcase_round") else 0)
+
+    def is_showcase_round(self):
+        return bool(self.settings.get("showcase_round")) and self.round_number > self.settings["rounds"]
+
+    def round_length(self):
+        """Seconds in the current round. The showcase round has its own length."""
+        return SHOWCASE_SECONDS if self.is_showcase_round() else self.settings["round_seconds"]
+
+    def _start_round_intensity(self, now):
+        if self.is_showcase_round():
+            self.tier = "showcase"
+            self.showcase_index = None
+            self._update_showcase(now)
+            return
         self.tier = get_tier(self.round_number, self.settings["rounds"])
-        self.debuff = roll_debuff(self.tier, self.used_debuffs)
-        if self.debuff is not None:
-            self.used_debuffs.add(self.debuff)
-        for h in self.players.values():
-            h.debuff = self.debuff
+        debuff = roll_debuff(self.tier, self.used_debuffs)
+        if debuff is not None:
+            self.used_debuffs.add(debuff)
+        self._set_debuff(debuff, now)
         if self.tier != "base":
             self.events.append({"type": "intensity", "tier": self.tier, "debuff": self.debuff, "info": DEBUFFS[self.debuff] if self.debuff else None})
 
+    def _update_showcase(self, now):
+        """Showcase round: move on to the next debuff when its turn comes."""
+        if self.tier != "showcase":
+            return
+        index = showcase_step(now - self.round_started_at, self.round_length())
+        if index == self.showcase_index:
+            return
+        self.showcase_index = index
+        debuff = SHOWCASE_ORDER[index]
+        self._set_debuff(debuff, now)
+        self.events.append({
+            "type": "intensity", "tier": "showcase", "debuff": debuff, "info": DEBUFFS[debuff],
+            "step": index + 1, "steps": len(SHOWCASE_ORDER),
+            # How long this debuff lasts, so the banner can stay up for its whole turn
+            "seconds": round(self.round_length() / len(SHOWCASE_ORDER), 2),
+        })
+
+    def _set_debuff(self, debuff, now=0.0):
+        """Switch every animal to this debuff (None clears it)."""
+        old = self.debuff
+        self.debuff = debuff
+        flip = (old == "topsy_turvy") != (debuff == "topsy_turvy")
+        for h in self.players.values():
+            # Topsy Turvy swaps keys as they arrive. Keys already held when it starts
+            # or stops have to be swapped here, or they'd keep the old direction.
+            if flip and not h.is_bot:
+                h.moving_left, h.moving_right = h.moving_right, h.moving_left
+            h.debuff = debuff
+            # Butter Floor starts from the speed you already have, so it doesn't jerk to a stop.
+            direction = (1 if h.moving_right else 0) - (1 if h.moving_left else 0)
+            h.slide_vx = direction * h.speed(now) if debuff == "butter_floor" else 0
+
     def _clear_round_intensity(self):
         self.tier = "base"
-        self.debuff = None
-        for h in self.players.values():
-            h.debuff = None
+        self.showcase_index = None
+        self._set_debuff(None)
 
     # ---------- Frenzy ----------
     def _points_for(self, item_type):
@@ -1188,10 +1294,11 @@ class Room:
         return points
 
     def _update_frenzy(self, now):
-        # Only the final round, and only once it is halfway over.
-        if self.frenzy or self.round_number < self.settings["rounds"]:
+        # Only the final regular round (never the bonus showcase round),
+        # and only once it is halfway over.
+        if self.frenzy or self.round_number != self.settings["rounds"]:
             return
-        length = self.settings["round_seconds"]
+        length = self.round_length()
         if length <= 0:
             return
         if (now - self.round_started_at) / length < TIERS[self.tier]["frenzy_at"]:
@@ -1617,7 +1724,8 @@ class Room:
         return {
             "status": self.status,
             "round": self.round_number,
-            "total_rounds": self.settings["rounds"],
+            "total_rounds": self.total_rounds(),
+            "showcase": self.is_showcase_round(),
             "time_left": max(0, round(self.phase_ends_at - now, 1)),
             "hamsters": [h.to_dict(now) for h in self.players.values()],
             "items": [i.to_dict() for i in self.items],
@@ -1662,7 +1770,7 @@ class Room:
         humans = [p for p in self.standings() if not p["is_bot"]]
         return {
             "room_code": self.code,
-            "rounds": self.settings["rounds"],
+            "rounds": self.total_rounds(),
             "max_players": self.settings["max_players"],
             "started_at": self.started_at,
             "ended_at": utcnow(),
