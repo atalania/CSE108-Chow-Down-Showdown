@@ -389,11 +389,16 @@
 }
 
 /* ----- Banners ("Grandpa's sneaking snacks!") ----- */
+/* Short lines stay a pill. Long ones wrap inside the kitchen instead of
+   running off the sides (the world clips anything wider than 800px). */
 .banner {
     position: absolute;
     top: 150px;
     left: 50%;
     transform: translateX(-50%);
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 82%;
     padding: 10px 22px;
     border-radius: 999px;
     background: #fff8ec;
@@ -401,7 +406,10 @@
     color: #7a4b2a;
     font-size: 22px;
     font-weight: bold;
-    white-space: nowrap;
+    line-height: 1.3;
+    text-align: center;
+    white-space: pre-line;
+    overflow-wrap: break-word;
     box-shadow: 0 4px 0 rgba(122, 75, 42, 0.35);
     z-index: 8;
     display: none;
@@ -429,7 +437,16 @@
     background: #b58cff;
     border-color: #4b2a7a;
     color: #fff8ec;
-    font-size: 26px;
+    font-size: 15px;
+    padding: 5px 14px;
+    line-height: 1.25;
+}
+
+.banner.debuff .banner-detail {
+    display: block;
+    margin-top: 1px;
+    font-size: 12px;
+    font-weight: 600;
 }
 
 #world.frenzy {

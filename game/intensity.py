@@ -59,8 +59,15 @@ def get_tier(round_number, total_rounds):
     return schedule[round_number - 1]
 
 
-def roll_debuff(tier_name):
-    """Pick a random debuff for the round, or None if this tier doesn't get one."""
+def roll_debuff(tier_name, used=()):
+    """Pick a random debuff for the round, or None if this tier doesn't get one.
+
+    Debuffs in `used` are skipped, so a match can hand out a different one
+    each debuff round. If every debuff was already used, any of them can return.
+    """
     if not TIERS[tier_name]["debuff"]:
         return None
-    return random.choice(list(DEBUFFS))
+    pool = [name for name in DEBUFFS if name not in used]
+    if not pool:
+        pool = list(DEBUFFS)
+    return random.choice(pool)

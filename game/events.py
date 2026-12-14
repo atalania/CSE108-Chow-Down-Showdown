@@ -8,6 +8,7 @@
 # Socket.IO "rooms" let us send a message to everyone in one game at once:
 #   emit("room_update", data, to=code)
 
+import threading
 import time
 from flask import current_app, request
 from flask_login import current_user
@@ -28,6 +29,51 @@ clock = time.monotonic
 # sid -> user id. The disconnect event sometimes no longer has the login session,
 # and a closed tab still has to be matched to the animal that tab was playing.
 socket_users = {}
+
+# Sending a packet can run disconnect on this same thread when a client missed
+# its ping. That handler needs rooms_lock, so emits always happen after the
+# lock is released. A broadcast queued by that nested disconnect waits until
+# the send in progress finishes, then goes out last.
+_emit_local = threading.local()
+
+
+def _flush(outbox):
+    """Send queued socket events. Never call this while holding rooms_lock.
+
+    Deferred items must always have a room code. A nested disconnect only
+    queues them; they are sent here, after the outer send, and not from the
+    handler that queued them. to=None would go to whichever browser that outer
+    handler belongs to.
+    """
+    if not outbox:
+        return
+    depth = getattr(_emit_local, "depth", 0)
+    if depth:
+        _emit_local.deferred.extend(outbox)
+        return
+    _emit_local.depth = 1
+    _emit_local.deferred = []
+    try:
+        pending = list(outbox)
+        while pending:
+            for event, data, to in pending:
+                # Deferred items must always have a room code. to=None is the
+                # browser of whoever is already sending, not who queued this.
+                if to is None:
+                    emit(event, data)
+                else:
+                    socketio.emit(event, data, to=to)
+            pending = _emit_local.deferred
+            _emit_local.deferred = []
+    finally:
+        _emit_local.depth = 0
+
+
+def _note(outbox, update):
+    """Queue a lobby snapshot. update is (code, lobby dict) or None."""
+    if update:
+        code, payload = update
+        outbox.append(("room_update", payload, code))
 
 
 def _bind_socket(user_id):
@@ -51,31 +97,33 @@ def _drop_socket(user_id, sid, on_purpose=False):
     on_purpose: the page said it was closing ("abandon"). Otherwise the connection
     just dropped, which is often a Wi-Fi blip that reconnects a moment later.
     """
+    outbox = []
     with rooms_lock:
         code = user_rooms.get(user_id)
         room = rooms.get(code) if code else None
-        if room is None:
-            return
-        hamster = room.players.get(user_id)
-        if hamster is None:
-            return
-        if hamster.socket_id and sid and hamster.socket_id != sid:
-            return
-        if room.status == "lobby" and user_id not in room.holding_seats:
+        hamster = room.players.get(user_id) if room is not None else None
+        stale = (
+            room is None
+            or hamster is None
+            or (hamster.socket_id and sid and hamster.socket_id != sid)
+        )
+        if stale:
+            pass
+        elif room.status == "lobby" and user_id not in room.holding_seats:
             if on_purpose:
                 # Left the lobby page (closed the tab, refreshed, opened another page).
-                _remove_from_room(room, user_id)
-                return
-            # A dropped connection. lobby.js rejoins as soon as it reconnects, so
-            # keep the seat (and the room, if they're the host) for the grace period.
-            if room.mark_disconnected(user_id, clock(), sid):
+                _note(outbox, _remove_from_room(room, user_id))
+            elif room.mark_disconnected(user_id, clock(), sid):
+                # lobby.js rejoins as soon as it reconnects, so keep the seat
+                # (and the room, if they're the host) for the grace period.
                 socketio.start_background_task(_release_lobby_seat, room.code, user_id)
-                emit("room_update", room.lobby_dict(), to=room.code)
-            return
-        # A hop between the lobby page and the game page, a refresh, or the rematch
-        # trip back to the lobby disconnects for a moment. Keep the seat until the
-        # grace period is up. holding_seats is that rematch trip.
-        room.mark_disconnected(user_id, clock(), sid)
+                outbox.append(("room_update", room.lobby_dict(), room.code))
+        elif room.mark_disconnected(user_id, clock(), sid) and room.status == "lobby":
+            # Rematch puts everyone in holding_seats while the game page closes.
+            # A real drop in that window used to leave them looking present,
+            # because nothing told the lobby. The grace timer still frees the seat.
+            outbox.append(("room_update", room.lobby_dict(), room.code))
+    _flush(outbox)
 
 
 def _release_lobby_seat(code, user_id):
@@ -99,7 +147,7 @@ def _release_lobby_seat(code, user_id):
         else:
             payload = room.lobby_dict()
     if payload:
-        socketio.emit("room_update", payload, to=code)
+        _flush([("room_update", payload, code)])
 
 
 # ---------- Connecting ----------
@@ -113,8 +161,12 @@ def on_connect():
 @socketio.on("disconnect")
 def on_disconnect(reason=None):
     sid = request.sid
-    user_id = current_user.id if current_user.is_authenticated else socket_users.get(sid)
-    socket_users.pop(sid, None)
+    # Saved at join. Checking it first skips the database lookup Flask-Login
+    # does the first time current_user is touched. The session is sometimes
+    # already gone here, and then the map is the only record of who this was.
+    user_id = socket_users.pop(sid, None)
+    if user_id is None and current_user.is_authenticated:
+        user_id = current_user.id
     if user_id is None:
         return
     _drop_socket(user_id, sid)
@@ -131,21 +183,24 @@ def on_abandon(data=None):
 
 
 def _remove_from_room(room, user_id):
+    """Caller holds rooms_lock. Returns (code, lobby dict) when someone is left."""
     room.remove_player(user_id)
     user_rooms.pop(user_id, None)
     # Bots don't keep a lobby open after the last human leaves.
     if room.human_count() == 0:
         rooms.pop(room.code, None)
-    else:
-        emit("room_update", room.lobby_dict(), to=room.code)
+        return None
+    return room.code, room.lobby_dict()
 
 
-def _leave_current_room():
-    code = user_rooms.get(current_user.id)
+def _leave_current_room(user_id):
+    """Caller holds rooms_lock. Returns (code, lobby dict) when someone is left."""
+    code = user_rooms.get(user_id)
     room = rooms.get(code)
-    if room is not None:
-        sio_leave_room(room.code)
-        _remove_from_room(room, current_user.id)
+    if room is None:
+        return None
+    sio_leave_room(room.code)
+    return _remove_from_room(room, user_id)
 
 
 def _close_room(room):
@@ -157,116 +212,139 @@ def _close_room(room):
 
 
 # ---------- Lobby events (README section 7d) ----------
+# The first touch of current_user loads that account from the database.
+# Do it before rooms_lock: every game loop needs that lock once a tick.
 @socketio.on("create_room")
 def on_create_room(data=None):
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
-        _leave_current_room()
+        _note(outbox, _leave_current_room(user_id))
         code = make_room_code()
-        room = Room(code, current_user.id)
+        room = Room(code, user_id)
+        # Already loaded above, so this reads id and username from memory.
         hamster = room.add_player(current_user)
         hamster.socket_id = request.sid
-        _bind_socket(current_user.id)
+        _bind_socket(user_id)
         rooms[code] = room
-        user_rooms[current_user.id] = code
+        user_rooms[user_id] = code
         sio_join_room(code)
-        emit("room_update", room.lobby_dict(), to=code)
+        outbox.append(("room_update", room.lobby_dict(), code))
+    _flush(outbox)
 
 
 @socketio.on("join_room")
 def on_join_room(data):
     code = str((data or {}).get("code", "")).strip().upper()
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
         room = rooms.get(code)
         if room is None:
-            emit("lobby_error", {"message": "There's no room with that code."})
-            return
-        if current_user.id in room.players:
+            outbox.append(("lobby_error", {"message": "There's no room with that code."}, None))
+        elif user_id in room.players:
             # The match is already going (or sitting on the results screen).
             # Taking over socket_id here used to make this lobby tab's disconnect
             # look like the player left the game.
             if room.status != "lobby":
-                emit("game_starting", {"code": room.code})
-                return
-            room.holding_seats.discard(current_user.id)
-            room.mark_connected(current_user.id, request.sid)
-            _bind_socket(current_user.id)
-            user_rooms[current_user.id] = code
-            sio_join_room(code)
-            # Everyone, so the "reconnecting" note next to this player goes away.
-            emit("room_update", room.lobby_dict(), to=code)
-            return
-        if room.status != "lobby":
-            emit("lobby_error", {"message": "That game already started."})
-            return
-        if room.is_full():
-            emit("lobby_error", {"message": "That room is full."})
-            return
-        _leave_current_room()
-        hamster = room.add_player(current_user)
-        if hamster is None:
-            emit("lobby_error", {"message": "That room is full."})
-            return
-        hamster.socket_id = request.sid
-        _bind_socket(current_user.id)
-        user_rooms[current_user.id] = code
-        sio_join_room(code)
-        emit("room_update", room.lobby_dict(), to=code)
+                outbox.append(("game_starting", {"code": room.code}, None))
+            else:
+                room.holding_seats.discard(user_id)
+                room.mark_connected(user_id, request.sid)
+                _bind_socket(user_id)
+                user_rooms[user_id] = code
+                sio_join_room(code)
+                # Everyone, so the "reconnecting" note next to this player goes away.
+                outbox.append(("room_update", room.lobby_dict(), code))
+        elif room.status != "lobby":
+            outbox.append(("lobby_error", {"message": "That game already started."}, None))
+        elif room.is_full():
+            outbox.append(("lobby_error", {"message": "That room is full."}, None))
+        else:
+            _note(outbox, _leave_current_room(user_id))
+            # Already loaded above, so this reads id and username from memory.
+            hamster = room.add_player(current_user)
+            if hamster is None:
+                outbox.append(("lobby_error", {"message": "That room is full."}, None))
+            else:
+                hamster.socket_id = request.sid
+                _bind_socket(user_id)
+                user_rooms[user_id] = code
+                sio_join_room(code)
+                outbox.append(("room_update", room.lobby_dict(), code))
+    _flush(outbox)
 
 
 @socketio.on("leave_room")
 def on_leave_room(data=None):
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
-        _leave_current_room()
+        _note(outbox, _leave_current_room(user_id))
+    _flush(outbox)
 
 
 @socketio.on("update_settings")
 def on_update_settings(data):
     data = data or {}
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
-        room = rooms.get(user_rooms.get(current_user.id))
-        if room is None or room.host_id != current_user.id or room.status != "lobby":
-            return
-        message = room.apply_settings(data)
-        if message:
-            emit("lobby_error", {"message": message})
-            return
-        emit("room_update", room.lobby_dict(), to=room.code)
+        room = rooms.get(user_rooms.get(user_id))
+        if room is not None and room.host_id == user_id and room.status == "lobby":
+            message = room.apply_settings(data)
+            if message:
+                outbox.append(("lobby_error", {"message": message}, None))
+            else:
+                outbox.append(("room_update", room.lobby_dict(), room.code))
+    _flush(outbox)
 
 
 @socketio.on("select_character")
 def on_select_character(data):
     data = data or {}
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
-        room = rooms.get(user_rooms.get(current_user.id))
-        if room is None or room.status != "lobby":
-            return
-        message = room.set_character(
-            current_user.id,
-            data.get("animal"),
-            data.get("color"),
-            bool(data.get("confirm")),
-        )
-        if message:
-            emit("lobby_error", {"message": message})
-            return
-        emit("room_update", room.lobby_dict(), to=room.code)
+        room = rooms.get(user_rooms.get(user_id))
+        if room is not None and room.status == "lobby":
+            message = room.set_character(
+                user_id,
+                data.get("animal"),
+                data.get("color"),
+                bool(data.get("confirm")),
+            )
+            if message:
+                outbox.append(("lobby_error", {"message": message}, None))
+            else:
+                outbox.append(("room_update", room.lobby_dict(), room.code))
+    _flush(outbox)
 
 
 @socketio.on("start_game")
 def on_start_game(data=None):
+    user_id = current_user.id
+    outbox = []
+    code = None
     with rooms_lock:
-        room = rooms.get(user_rooms.get(current_user.id))
-        if room is None or room.host_id != current_user.id or room.status != "lobby":
-            return
-        if not room.all_confirmed():
-            emit("lobby_error", {"message": "Everyone needs to confirm an animal and a color first."})
-            return
-        # (Starting alone is allowed - it works as solo practice mode.)
-        room.start_match(clock())
-        code = room.code
+        room = rooms.get(user_rooms.get(user_id))
+        if room is not None and room.host_id == user_id and room.status == "lobby":
+            if not room.all_confirmed():
+                outbox.append((
+                    "lobby_error",
+                    {"message": "Everyone needs to confirm an animal and a color first."},
+                    None,
+                ))
+            else:
+                # (Starting alone is allowed - it works as solo practice mode.)
+                room.start_match(clock())
+                code = room.code
+    _flush(outbox)
+    if code is None:
+        return
     app = current_app._get_current_object()
     socketio.start_background_task(game_loop, app, code)
-    emit("game_starting", {"code": code}, to=code)
+    _flush([("game_starting", {"code": code}, code)])
 
 
 def _arm_rematch(room):
@@ -280,24 +358,28 @@ def _arm_rematch(room):
 
 def _launch_rematch(code):
     socketio.start_background_task(_release_unclaimed_seats, code)
-    socketio.emit("return_to_lobby", {"code": code}, to=code)
+    _flush([("return_to_lobby", {"code": code}, code)])
 
 
 @socketio.on("rematch")
 def on_rematch(data=None):
     # The host brings everyone still here back to this same lobby.
     # Anyone else is asking: the podium shows that, and the host decides.
+    user_id = current_user.id
+    username = current_user.username
+    outbox = []
+    code = None
     with rooms_lock:
-        code = user_rooms.get(current_user.id)
-        room = rooms.get(code)
-        if room is None or room.status != "over" or current_user.id not in room.players:
-            return
-        if room.host_id != current_user.id:
-            room.rematch_requests.add(current_user.id)
-            emit("rematch_requested", {"username": current_user.username}, to=room.code)
-            return
-        code = _arm_rematch(room)
-    _launch_rematch(code)
+        room = rooms.get(user_rooms.get(user_id))
+        if room is not None and room.status == "over" and user_id in room.players:
+            if room.host_id != user_id:
+                room.rematch_requests.add(user_id)
+                outbox.append(("rematch_requested", {"username": username}, room.code))
+            else:
+                code = _arm_rematch(room)
+    _flush(outbox)
+    if code:
+        _launch_rematch(code)
 
 
 def _release_unclaimed_seats(code):
@@ -323,7 +405,7 @@ def _release_unclaimed_seats(code):
         if empty:
             rooms.pop(code, None)
     if payload:
-        socketio.emit("room_update", payload, to=code)
+        _flush([("room_update", payload, code)])
 
 
 def _watch_finished_room(app, code):
@@ -359,7 +441,7 @@ def _watch_finished_room(app, code):
                 _close_room(room)
                 return
         if notice:
-            socketio.emit("host_left", notice, to=code)
+            _flush([("host_left", notice, code)])
         if rematch_code:
             _launch_rematch(rematch_code)
             return
@@ -370,32 +452,34 @@ def _watch_finished_room(app, code):
 def on_join_game(data):
     # The game page sends this as soon as it connects
     code = str((data or {}).get("code", "")).strip().upper()
+    user_id = current_user.id
+    outbox = []
     with rooms_lock:
         room = rooms.get(code)
-        if room is None or current_user.id not in room.players:
-            emit("game_error", {"message": "That game doesn't exist or you're not in it."})
-            return
-        if room.status == "lobby":
+        if room is None or user_id not in room.players:
+            outbox.append(("game_error", {"message": "That game doesn't exist or you're not in it."}, None))
+        elif room.status == "lobby":
             # A rematch already took this room back to the lobby (an old game tab
             # reconnected, or was refreshed). No game loop is running, so no state
             # would ever arrive here. Send them to the lobby instead.
-            emit("return_to_lobby", {"code": room.code})
-            return
-        room.mark_connected(current_user.id, request.sid)
-        _bind_socket(current_user.id)
-        user_rooms[current_user.id] = code
-        sio_join_room(code)
-        # Names, animals, and colors. "state" only carries what changes each tick.
-        emit("roster", {"players": room.roster()})
-        emit("game_joined", {"you": current_user.id})
-        # A refresh of the results screen should get the podium back.
-        if room.status == "over":
-            emit("game_over", {
-                "standings": room.standings(),
-                "host_id": room.host_id,
-                "host_left": bool(room.former_host_name),
-                "code": room.code,
-            })
+            outbox.append(("return_to_lobby", {"code": room.code}, None))
+        else:
+            room.mark_connected(user_id, request.sid)
+            _bind_socket(user_id)
+            user_rooms[user_id] = code
+            sio_join_room(code)
+            # Names, animals, and colors. "state" only carries what changes each tick.
+            outbox.append(("roster", {"players": room.roster()}, None))
+            outbox.append(("game_joined", {"you": user_id}, None))
+            # A refresh of the results screen should get the podium back.
+            if room.status == "over":
+                outbox.append(("game_over", {
+                    "standings": room.standings(),
+                    "host_id": room.host_id,
+                    "host_left": bool(room.former_host_name),
+                    "code": room.code,
+                }, None))
+    _flush(outbox)
 
 
 def _this_tabs_hamster(user_id):
@@ -483,6 +567,22 @@ def on_input(data):
         _remember_seq(hamster, _input_seq(data))
 
 
+def _emit_room(app, event, data, code):
+    """Broadcast to one room. A closed socket must not stop the match.
+
+    The library finds each connection, then writes to it. A socket can close
+    in that gap and the write raises SocketIsClosedError, which python-socketio
+    does not catch. Left alone, that kills this match's thread and leaves the
+    room stuck in "playing".
+    """
+    try:
+        socketio.emit(event, data, to=code)
+    except Exception:
+        app.logger.exception(
+            "Sending %s to room %s failed; the match keeps going.", event, code,
+        )
+
+
 # ---------- The game loop ----------
 def game_loop(app, code):
     # Runs in the background for one match: update -> send state -> wait -> repeat.
@@ -541,26 +641,26 @@ def game_loop(app, code):
                 crashed = True
 
         if crashed:
-            socketio.emit("game_error", {
+            _emit_room(app, "game_error", {
                 "message": "Something went wrong with this game, sorry! Back to the lobby.",
-            }, to=code)
+            }, code)
             return
 
-        socketio.emit("state", state, to=code)
+        _emit_room(app, "state", state, code)
         if departed:
-            socketio.emit("player_left", {"usernames": departed}, to=code)
+            _emit_room(app, "player_left", {"usernames": departed}, code)
 
         if event == "round_over":
-            socketio.emit("round_over", {"standings": round_standings}, to=code)
+            _emit_room(app, "round_over", {"standings": round_standings}, code)
         elif event == "abandoned":
             return
         elif event == "game_over":
-            socketio.emit("game_over", {
+            _emit_room(app, "game_over", {
                 "standings": standings,
                 "host_id": host_id,
                 "host_left": host_left,
                 "code": code,
-            }, to=code)
+            }, code)
             socketio.start_background_task(_watch_finished_room, app, code)
             # Save to the database (Teammate B's function).
             # Database code needs the "app context", just like create_db.py.
